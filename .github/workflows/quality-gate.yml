@@ -1,0 +1,67 @@
+name: Quality gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  statuses: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  elixir:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: erlef/setup-beam@v1
+        with:
+          version-file: ".tool-versions"
+          version-type: strict
+      - uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: ${{ runner.os }}-mix-${{ hashFiles('**/mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-mix-
+      - name: Fetch dependencies
+        run: mix deps.get
+      - name: Format check
+        run: mix format --check-formatted
+      - name: Test
+        run: mix test
+
+  php:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          tools: composer
+      - name: Install dependencies (incl. illuminate for provider checks)
+        working-directory: packages/php
+        run: composer install --no-interaction
+      - name: Package tests
+        working-directory: packages/php
+        run: php tests/run.php
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Flask (extension test dependency)
+        run: pip install flask
+      - name: Package tests
+        run: PYTHONPATH=packages/python/src python3 -m unittest discover -s packages/python/tests -v

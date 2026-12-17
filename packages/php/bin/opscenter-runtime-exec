@@ -1,0 +1,47 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Fetch the OpsCenter secret bundle once, then exec the real server with it:
+ *
+ *     vendor/bin/opscenter-runtime-exec php-fpm -F
+ *
+ * Workers inherit the bundle plus OPSCENTER_RUNTIME_BOOTSTRAPPED=1, so
+ * Bootstrap::run() in bootstrap/app.php skips the per-request fetch.
+ * php-fpm pools must set `clear_env = no` for workers to see the
+ * environment. Requires ext-pcntl for exec; without it the command is run
+ * as a child and its exit code returned.
+ */
+
+foreach ([__DIR__ . '/../vendor/autoload.php', __DIR__ . '/../../../autoload.php'] as $autoload) {
+    if (is_file($autoload)) {
+        require $autoload;
+        break;
+    }
+}
+
+$args = array_slice($argv, 1);
+if ($args !== [] && $args[0] === '--') {
+    array_shift($args);
+}
+if ($args === []) {
+    fwrite(STDERR, "usage: opscenter-runtime-exec <command> [args...]\n");
+    exit(2);
+}
+
+\OpsCenter\Runtime\Bootstrap::run();
+
+$cmd = array_shift($args);
+$env = getenv();
+
+if (function_exists('pcntl_exec')) {
+    $path = str_contains($cmd, '/') ? $cmd : trim((string) shell_exec('command -v ' . escapeshellarg($cmd)));
+    pcntl_exec($path !== '' ? $path : $cmd, $args, $env);
+    fwrite(STDERR, "opscenter-runtime-exec: exec failed for {$cmd}\n");
+    exit(127);
+}
+
+$proc = proc_open(array_merge([$cmd], $args), [STDIN, STDOUT, STDERR], $pipes, null, $env);
+exit($proc === false ? 127 : proc_close($proc));

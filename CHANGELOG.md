@@ -1,0 +1,199 @@
+# Changelog
+
+## 1.1.0 — 2026-12-18
+
+### Security (B-4850)
+
+* `OpsCenter.Runtime.HTTP`: every request that carries a credential
+  (secret bundle, heartbeat, metrics push) verifies the server certificate
+  (system CA store, hostname check), never follows redirects, and refuses
+  plain http except to loopback / private-range IP literals or hosts in
+  `config :ops_center_runtime, :plain_http_hosts`. The log shipper verifies
+  TLS too.
+* Upgrade plug: the bearer token is checked (constant-time) **before** the
+  body is parsed; body size capped.
+* Analytics: the client IP is the rightmost non-internal `X-Forwarded-For`
+  hop; `cf-connecting-ip` is used only with `trust_cf_connecting_ip: true`.
+* PHP and Python packages now follow the Elixir bootstrap rules: token-gated
+  activation (an endpoint without a token is a no-op, no longer an error),
+  1-3-8-20-50-120 s retry ladder, fallback deleted only after a successful
+  apply (malformed fallback kept), same URL policy, no redirects, explicit
+  TLS verification. New fetch-once entrypoints
+  (`vendor/bin/opscenter-runtime-exec`, `python -m opscenter_runtime.entrypoint`)
+  and the `OPSCENTER_RUNTIME_BOOTSTRAPPED` marker. Python heartbeat election
+  uses `flock` and re-elects when the elected worker exits. PHP streams
+  transport sends Content-Type once.
+
+### Quality gate (B-4862, B-4857, B-4863)
+
+* New `Steps.Confidentiality` (in `Best.dev_checks/1`): fails on tracked
+  agent-session dirs, local databases, `/home/<user>/` paths, public IPv4
+  literals, and matches of a private denylist read from
+  `OPS_CENTER_DENYLIST_FILE` / `OPS_CENTER_DENYLIST` (never from the repo;
+  hits are reported by pattern number only). Missing denylist: warning
+  locally, failure in CI. Exceptions in `config/confidentiality_allowlist.txt`.
+* **BREAKING:** `QualityGate.default_phases/1` no longer carries built-in
+  per-repo phase lists; pass `:phases` (e.g. from `Best.phases/1`).
+* **BREAKING:** `Steps.FleetConformance` is opt-in: it skips without
+  `.opscenter/repo.json`, and the opinionated rules (`shared_docs`,
+  `no_git_hooks`, `no_file_backlog`) apply only when listed in the
+  manifest's `"conventions"`.
+* `docs/quality-gates.md` merged into `docs/quality-gate.md`; docs, comments
+  and fixtures no longer name specific deployments.
+
+## 0.9.0
+
+### Private metrics: push, never serve (B-3251, B-3253)
+
+* **BREAKING (secure default):** `OpsCenter.Runtime.MetricsPlug` is a
+  pass-through unless `config :ops_center_runtime, :public_metrics, true`; when
+  enabled it serves only internal sources (`OpsCenter.Runtime.InternalNetwork`)
+  and 404s everyone else. Until now it answered `/metrics` to the internet
+  from every app mounting it on its public endpoint (BEAM stats, Erlang node
+  name, internal VM IP). Deprecated — remove it from your endpoint.
+* `OpsCenter.Runtime.Metrics` — the private metrics contract: collector shape,
+  shared KPI names (`users_total`, `users{tier}`, `signups_total`,
+  `active_users{window}`, `mrr_cents`) and the v1 wire schema with one
+  `validate_payload/1` both the pusher and OpsCenter enforce.
+* `OpsCenter.Runtime.Metrics.Collector` behaviour + built-in
+  `Metrics.BeamCollector`. Apps add theirs with
+  `config :ops_center_runtime, :metrics_collectors, [MyApp.Metrics]`.
+* `OpsCenter.Runtime.MetricsPusher` (supervised): every 60 s runs each collector
+  in its own task under a timeout (failures become
+  `opscenter_collector_errors{collector}`), validates, and POSTs to
+  `METRICS_ENDPOINT` (default: `HEARTBEAT_ENDPOINT` → `/metrics`) with
+  `Bearer HEARTBEAT_TOKEN` — the project's capability grant. Separate request
+  from the heartbeat. 403 (`grant_required`) backs off hourly; 422 logs the
+  reason once. No-op without endpoint + token.
+
+### Commit trailer convention (B-2008)
+
+* `docs/agent-workflow.md` §1: Conventional Commit subject plus a
+  `Ticket: B-NNN` git trailer on every commit (`Ticket: none` for
+  chores), the basis for joining commits to deploys and incidents.
+
+### Fleet conformance step + repo manifest (B-2007)
+
+* `OpsCenter.Runtime.QualityGate.Steps.FleetConformance` — the first shared
+  step. Validates `.opscenter/repo.json` (schema 1) and the fleet conventions:
+  manifest doc paths exist, AGENTS.md carries the gate command and cites
+  the shared docs, no `.githooks/`, no tracked file backlog outside
+  `legacy_backlog`, no tracked `.claude/settings.local.json`. Warns when
+  no `gate.fix_command` is declared.
+* `docs/repo-manifest.md` — the manifest schema; adoption guide step 5.
+* `docs/agent-workflow.md` §4 — AGENTS.md is the canonical instruction
+  file; other harness files are pointers.
+
+### Gate report + attestation (B-2006)
+
+* `OpsCenter.Runtime.QualityGate.Report.write/2` — `gate-report.json` in the
+  log dir: schema 1, repo, HEAD SHA, dirty flag, toolchain, status, and
+  per step `{name, status, duration_ms, log, summary}`. The runner now
+  records each step's wall time as `duration_ms` in its result.
+* `Report.attest/2` — posts the report as the `ops-center/quality-gate` GitHub
+  commit status on its SHA via `gh api`. Refuses (returns `{:skip,
+  reason}`) a dirty tree, a SHA that is not HEAD, an unpushed commit, or
+  a missing report. the coding agent's AutoMerge consumes the status.
+
+### Per-checkout gate log dir (B-2004)
+
+* The default `log_dir` is now per checkout:
+  `<tmp>/quality-gate/<repo dir>-<path hash>/`
+  (`OpsCenter.Runtime.QualityGate.default_log_dir/1`). Before, every fleet repo
+  and every worktree wrote `latest-<step>.log` into one shared
+  `<tmp>/quality-gate-results/`, so parallel gates overwrote each other's
+  logs and an agent following the single-run rule could read another
+  checkout's result.
+* `run/2` and `fix/2` results carry `:log_dir`; `print_report/1` prints
+  a `logs:` line naming it.
+
+## 0.8.0 (2026-10-13)
+
+### Quality gate fix mode + fleet workflow docs (B-1998, B-1999)
+
+* `OpsCenter.Runtime.QualityGate.fix/2` — fix mode for the shared runner. A
+  repo declares `fixable_steps/0`; the runner calls each module's `fix/1`
+  **sequentially** (fixes mutate the working tree — two concurrent
+  rewriters are a race), logs per step exactly like a gate run, and
+  returns `changed`: the working-tree paths that became dirty while fixes
+  ran, so the caller can print "commit this, then re-run the gate".
+* `OpsCenter.Runtime.QualityGate.Step` gains the optional `fix/1` callback.
+  `run/1` stays side-effect-free; `fix/1` is for mechanical repairs only
+  (apply formatting, rebuild a derived artifact). If a repair needs
+  judgment, the step fails with instructions instead.
+* `docs/quality-gate.md` — the gate philosophy and mechanics, fix mode,
+  and how to adopt the gate in a repo.
+* `docs/agent-workflow.md` — the fleet-wide "how we work": ops_center
+  backlog over MCP as required tooling, the gate as the only gate,
+  enforced change artefacts, the skills layout, OpenSpec for full stories.
+* Replaces git hooks: pre-commit/pre-push wrappers move into the gate (verification) and fix
+  mode (repair). Hooks are invisible, per-clone, and bypass the gate's
+  logging; there is no hook left that the gate does not cover.
+
+## 0.7.0 (2026-10-11)
+
+### Shared quality gate runner — the codebase's fitness function
+
+`OpsCenter.Runtime.QualityGate` is a shared runner for repo quality gates. It
+owns the machinery every gate needs (phased parallel execution, per-step
+logging, allowlist ratchets, toolchain assertions) once, and each repo implements
+its own steps via `OpsCenter.Runtime.QualityGate.Step`.
+
+* `OpsCenter.Runtime.QualityGate` — the runner. Phased execution
+  (`:compile` blocks; `:dev_checks`/`:security` parallel; `:tests`/`:types`
+  serial), bounded concurrency, per-step timestamped logs with
+  `latest-<step>.log` symlinks, stale-symlink cleanup for skipped phases,
+  and a `.tool-versions` assertion before anything runs. Disabled by
+  default — no consumer wiring required.
+* `OpsCenter.Runtime.QualityGate.Allowlist` — the ratchet: known debt is
+  tolerated, new violations fail. File-based (`config/quality_allowlist.txt`,
+  `step:file[:line]` entries), so debt is diff-able in git. `record/2`
+  marks debt; `update/2` re-seeds after cleanup.
+* `OpsCenter.Runtime.QualityGate.Step` — the behaviour each repo's steps
+  implement (`run/1 -> %{status:, output:, error:}`). Steps stay
+  repo-specific.
+* `OpsCenter.Runtime.quality_gate/2` facade delegate.
+
+The allowlist is the same data structure the agent-side fitness layer
+(B-1931) needs for known-debt tracking: the agent's fitness function
+should distinguish NEW failures from known failures, exactly as the gate
+distinguishes new code debt from existing debt.
+
+## 0.6.0
+
+### Breaking change — `OpsCenter.Runtime.HealthPlug` custom checks default to informational
+
+Custom health checks registered via `config :ops_center_runtime, health_checks: [...]`
+are now **informational by default** — they appear in the response body's
+`checks` map but **do not** influence the top-level `status` or the HTTP
+status code.
+
+**Migration**: projects that *want* the prior strict behaviour MUST set:
+
+```elixir
+config :ops_center_runtime, custom_checks_mode: :strict
+```
+
+For everyone else, the new default is the correct one. `/health` is used by
+HAProxy as a liveness probe; conflating liveness with readiness (which is what
+the old strict-default did) means a single Patroni failover blip flips `/health`
+to 503 and yanks the backend for ~30s of user-visible 5xx. The 2026-05-18
+the production outage that motivated this change is the reference incident.
+
+After this bump, projects can register DB checks for observability without
+risking a flap. The check failures are visible in the `checks` map, but the
+HTTP status answers exactly one question: "is the endpoint bound?"
+
+## 0.4.1 (2026-05-22)
+
+* fix(secrets): start ssl app before inets for HTTPS bootstrap requests
+
+## 0.4.0
+
+* `OpsCenter.Runtime.HeartbeatSender` becomes a transitive supervision-tree child
+  of any consuming application. Eliminates the per-project inline-copy
+  pattern.
+* `OpsCenter.Runtime.Cluster.Connector` reads `CLUSTER_NODES`, retries
+  `Node.connect/1` every 5s. Replaces libcluster for tenant projects.
+* `OpsCenter.Runtime.Secrets.bootstrap!/0` fetches a sealed bundle from OpsCenter
+  at boot, applies into `:persistent_term`. Plaintext never touches disk.

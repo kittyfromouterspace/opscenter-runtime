@@ -1,0 +1,40 @@
+{
+    "name": "ops-center/runtime",
+    "version": "1.1.0",
+    "description": "OpsCenter Runtime integration library for PHP/Laravel apps: sealed-secret bootstrap, heartbeat, health and metrics parity with the Elixir opscenter-runtime.",
+    "type": "library",
+    "license": "Apache-2.0",
+    "require": {
+        "php": "^8.2",
+        "ext-json": "*"
+    },
+    "require-dev": {
+        "illuminate/support": "^11.0 || ^12.0",
+        "illuminate/console": "^11.0 || ^12.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "OpsCenter\\Runtime\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "OpsCenter\\Runtime\\Tests\\": "tests/"
+        }
+    },
+    "suggest": {
+        "laravel/framework": "For the Laravel service provider and artisan commands (opscenter:heartbeat / opscenter:metrics).",
+        "ext-curl": "Preferred HTTP transport when available; falls back to streams."
+    },
+    "minimum-stability": "stable",
+    "extra": {
+        "laravel": {
+            "providers": [
+                "OpsCenter\\Runtime\\Laravel\\RuntimeServiceProvider"
+            ]
+        }
+    },
+    "bin": [
+        "bin/opscenter-runtime-exec"
+    ]
+}

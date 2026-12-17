@@ -1,0 +1,7 @@
+# Intentional exceptions for the Confidentiality gate step
+# (OpsCenter.Runtime.QualityGate.Steps.Confidentiality). Format:
+#   ip <address or CIDR>   path <glob>   home <name>
+ip 28.5.0.7      # Erlang/OTP version string used in docs and tests
+ip 172.32.0.1    # first address past 172.16.0.0/12, boundary test for URL policy
+ip 104.16.0.0/13 # example CDN range in the Confidentiality step's docs
+path test/ops_center/runtime/quality_gate/steps/confidentiality_test.exs   # fixtures for the step itself

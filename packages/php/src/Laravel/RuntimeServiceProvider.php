@@ -1,0 +1,95 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OpsCenter\Runtime\Laravel;
+
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\ServiceProvider;
+use OpsCenter\Runtime\Bootstrap;
+use OpsCenter\Runtime\Health;
+use OpsCenter\Runtime\Runtime;
+
+/**
+ * Laravel integration.
+ *
+ * Primary bootstrap hook remains `Bootstrap::run()` as the first line
+ * of bootstrap/app.php (before config loading). This provider is the
+ * safety net + the framework wiring:
+ *   - idempotent Bootstrap::run() in register()
+ *   - /health route (liveness only, DB-free)
+ *   - opscenter:heartbeat / opscenter:metrics artisan commands
+ *   - default probes: migrations pending (files vs migrations table),
+ *     drain-safe via queue size when a draining probe isn't registered
+ *
+ * Register in bootstrap/providers.php:
+ *   OpsCenter\Runtime\Laravel\RuntimeServiceProvider::class,
+ * (or rely on package discovery via composer extra.laravel.providers).
+ */
+final class RuntimeServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        try {
+            Bootstrap::run();
+        } catch (\Throwable $e) {
+            // A managed app must not boot on stale secrets. Bootstrap
+            // itself no-ops when inactive (local dev), so a throw here
+            // means managed-but-unreachable: fail loudly, chained.
+            throw new \RuntimeException(
+                'OpsCenter Runtime bootstrap failed during provider registration — see Bootstrap.php',
+                0,
+                $e
+            );
+        }
+
+        Runtime::registerMigrationsPending(function () {
+            return $this->pendingMigrations();
+        });
+
+        if (Runtime::drainSafe() === null) {
+            Runtime::registerDrainSafe(function () {
+                try {
+                    return Queue::size() === 0;
+                } catch (\Throwable) {
+                    return null;
+                }
+            });
+        }
+    }
+
+    public function boot(): void
+    {
+        if ($this->app->runningInConsole()) {
+            $this->commands([
+                HeartbeatCommand::class,
+                MetricsCommand::class,
+            ]);
+        }
+
+        $healthRoute = true;
+        if (function_exists('config')) {
+            $healthRoute = (bool) config('opscenter.health_route', true);
+        }
+
+        if ($healthRoute && $this->app->bound('router')) {
+            $this->app['router']->get('/health', function () {
+                [, $body] = Health::handle();
+
+                return response()->json($body);
+            });
+        }
+    }
+
+    private function pendingMigrations(): ?int
+    {
+        try {
+            $files = glob(database_path('migrations') . '/*.php') ?: [];
+            $ran = \Illuminate\Support\Facades\DB::table('migrations')->count();
+
+            return max(0, count($files) - (int) $ran);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+}
