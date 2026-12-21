@@ -16,7 +16,7 @@ require a tag:
     { "type": "vcs", "url": "https://github.com/kittyfromouterspace/opscenter-runtime-php" }
 ],
 "require": {
-    "ops-center/runtime": "^1.1.1"
+    "ops-center/runtime": "^1.1.2"
 }
 ```
 

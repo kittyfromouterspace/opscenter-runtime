@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.2 — 2026-12-21
+
+* `LICENSE` and `NOTICE` ship inside `packages/php` and `packages/python`, so
+  the split PHP repository (and any package built from a subdirectory)
+  carries the Apache-2.0 terms. No code changes.
+
 ## 1.1.1 — 2026-12-21
 
 ### PHP
