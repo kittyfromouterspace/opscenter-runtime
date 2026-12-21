@@ -7,6 +7,9 @@
 //   opscenter-quality list      list the steps
 //   opscenter-quality <step>    run one step on its own
 //
+// Exit codes go through process.exitCode rather than process.exit(), so
+// buffered output is never cut short.
+//
 // Steps come from the repo's quality.config.mjs. Its default export is the
 // config {repo, phases: [{name, blocking?, steps: [...]}]}, or a function
 // ({presets, steps}) => config, so a repo can use the presets without
@@ -42,20 +45,20 @@ switch (cmd) {
     process.stdout.write(`report: ${report.path(logDir)}\n`);
     const a = await report.attest(logDir, { cwd });
     process.stdout.write(`attest: ${a.result} — ${a.message}\n`);
-    process.exit(gateRun.status === 'ok' ? 0 : 1);
+    process.exitCode = gateRun.status === 'ok' ? 0 : 1;
     break;
   }
   case 'fix': {
     const fixed = await runFix(config, { cwd });
     for (const f of fixed) process.stdout.write(`${f.code === 0 ? '✓' : '✗'} fix ${f.name}\n${f.code === 0 ? '' : f.output}`);
     process.stdout.write('Fixes are not verification: commit, then run the gate.\n');
-    process.exit(fixed.every((f) => f.code === 0) ? 0 : 1);
+    process.exitCode = fixed.every((f) => f.code === 0) ? 0 : 1;
     break;
   }
   case 'attest': {
     const a = await report.attest(logDir, { cwd });
     process.stdout.write(`attest: ${a.result} — ${a.message}\n`);
-    process.exit(a.result === 'error' ? 1 : 0);
+    process.exitCode = a.result === 'error' ? 1 : 0;
     break;
   }
   case 'list':
@@ -65,9 +68,10 @@ switch (cmd) {
     const r = await runOne(config, cmd, { cwd, logDir });
     if (!r) {
       process.stderr.write(`unknown step ${cmd}; known: ${planned(config).map((s) => s.name).join(', ')}\n`);
-      process.exit(2);
+      process.exitCode = 2;
+      break;
     }
     process.stdout.write(`${r.status}: ${cmd}\n${r.output ?? ''}\n`);
-    process.exit(r.status === 'error' ? 1 : 0);
+    process.exitCode = r.status === 'error' ? 1 : 0;
   }
 }

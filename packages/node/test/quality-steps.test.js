@@ -63,6 +63,14 @@ test('no_debug_output: new hits fail, allowlisted debt passes', async () => {
   assert.equal((await s.run({ cwd: dir })).status, 'ok');
 });
 
+test('no_debug_output: commented-out lines are not output', async () => {
+  const { dir } = gitRepo({ 'app/A.php': "<?php\n// dd($x);\n    # dump($y)\n * dump($z) in a docblock\n/* var_dump($q) */\n$a = 1; // dd($b) trailing comment still counts\n" });
+  const r = await noDebugOutput({ pattern: /(?<![\w>:$])(dd|dump|var_dump)\s*\(/, roots: ['app'], exts: ['.php'] }).run({ cwd: dir });
+  assert.equal(r.status, 'error');
+  assert.match(r.output, /app\/A\.php:6:/);
+  assert.doesNotMatch(r.output, /A\.php:[2-5]:/);
+});
+
 test('fleet_conformance: skip without manifest; errors and warnings with one', async () => {
   const none = gitRepo({ 'a': 'x' });
   assert.equal((await fleetConformance().run({ cwd: none.dir })).status, 'skip');

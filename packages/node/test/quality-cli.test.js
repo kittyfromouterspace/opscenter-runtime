@@ -46,3 +46,14 @@ test('CLI: a red step makes the gate exit 1; no config exits 2', async () => {
   writeFileSync(join(empty.dir, 'b'), 'y');
   assert.equal((await cli(empty.dir, ['gate'])).code, 2);
 });
+
+test('CLI: large step output reaches a pipe in full before exit', async () => {
+  const big = `export default ({ steps }) => ({ repo: 'big', phases: [
+    { name: 'dev', steps: [steps.command('noisy', [process.execPath, '-e', 'process.stdout.write("x".repeat(400000)); process.exit(1)'])] },
+    { name: 'end', steps: [steps.command('last', [process.execPath, '-e', '0'])] },
+  ] });\n`;
+  const { dir } = gitRepo({ 'quality.config.mjs': big });
+  const gate = await cli(dir, ['gate']);
+  assert.equal(gate.code, 1);
+  assert.match(gate.out, /✓ last[\s\S]*== FAILED ==[\s\S]*attest:/);
+});
