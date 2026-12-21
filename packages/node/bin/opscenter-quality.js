@@ -7,14 +7,19 @@
 //   opscenter-quality list      list the steps
 //   opscenter-quality <step>    run one step on its own
 //
-// Steps come from the repo's quality.config.mjs (default export
-// {repo, phases: [{name, blocking?, steps: [...]}]}).
+// Steps come from the repo's quality.config.mjs. Its default export is the
+// config {repo, phases: [{name, blocking?, steps: [...]}]}, or a function
+// ({presets, steps}) => config, so a repo can use the presets without
+// importing this package by name (e.g. when it runs from a checkout).
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runGate, runFix, runOne, formatReport, planned } from '../src/quality/gate.js';
 import * as report from '../src/quality/report.js';
 import { defaultLogDir } from '../src/quality/logdir.js';
+import { laravel } from '../src/quality/presets/laravel.js';
+import { nextjs } from '../src/quality/presets/nextjs.js';
+import * as quality from '../src/quality/index.js';
 
 const cwd = process.cwd();
 const configPath = process.env.OPSCENTER_QUALITY_CONFIG || join(cwd, 'quality.config.mjs');
@@ -24,7 +29,8 @@ if (!existsSync(configPath)) {
   process.stderr.write(`no ${configPath} — see docs/quality-gate.md\n`);
   process.exit(2);
 }
-const config = (await import(pathToFileURL(configPath).href)).default;
+const exported = (await import(pathToFileURL(configPath).href)).default;
+const config = typeof exported === 'function' ? await exported({ presets: { laravel, nextjs }, steps: quality }) : exported;
 const toolchain = { node: process.versions.node, ...(config.toolchain ? await config.toolchain() : {}) };
 const logDir = defaultLogDir(cwd);
 
