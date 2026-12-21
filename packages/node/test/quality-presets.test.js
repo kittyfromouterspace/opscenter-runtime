@@ -51,6 +51,14 @@ test('junitTests: green, newly red, allowlisted red, and no report', async () =>
   assert.equal(empty.status, 'error');
 });
 
+test('junitTests: Pest file="path::case" collapses to the file; env reaches the command', async () => {
+  const cwd = tempDir();
+  const xml = suite(`<testcase name="a" file="tests/A.php::it works"><failure>x</failure></testcase><testcase name="b" file="tests/A.php::it also works"><failure>y</failure></testcase>`);
+  const argv = [node, '-e', `if (process.env.GATE_PROBE !== 'yes') process.exit(9); require('fs').mkdirSync('out',{recursive:true});require('fs').writeFileSync('out/j.xml', ${JSON.stringify(xml)});process.exit(1)`];
+  const r = await junitTests({ argv, reportPath: 'out/j.xml', env: { GATE_PROBE: 'yes' } }).run(ctx(cwd));
+  assert.match(r.output, /1 test file\(s\) newly red \(of 1 red, 2 cases\):\ntests\/A\.php\n/);
+});
+
 test('presets: compile is the only blocking phase; step names are unique', () => {
   for (const config of [laravel({ repo: 'x' }), nextjs({ repo: 'y' })]) {
     assert.deepEqual(config.phases.filter((p) => p.blocking).map((p) => p.name), ['compile']);
@@ -59,6 +67,13 @@ test('presets: compile is the only blocking phase; step names are unique', () =>
     assert.equal(new Set(names).size, names.length, names.join(','));
     for (const n of ['compile', 'format', 'no_debug_output', 'secret_scan', 'confidentiality', 'fleet_conformance', 'test', 'deps_audit']) assert.ok(names.includes(n), n);
   }
+});
+
+test('laravel: an asset build joins the blocking compile phase', () => {
+  const config = laravel({ repo: 'x', assets: [['npm', 'ci'], ['npm', 'run', 'build']] });
+  assert.deepEqual(config.phases[0].steps.map((s) => s.name), ['compile', 'assets']);
+  assert.equal(config.phases[0].blocking, true);
+  assert.deepEqual(laravel({ repo: 'x' }).phases[0].steps.map((s) => s.name), ['compile']);
 });
 
 test('laravel no_debug_output pattern', () => {

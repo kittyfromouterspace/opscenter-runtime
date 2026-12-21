@@ -5,7 +5,7 @@
 // (composer audit, PHPStan when the repo has it).
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { command, commandIf, fleetConformance, junitTests, licenseCheck, noDebugOutput, secretScan } from '../steps.js';
+import { command, commandIf, sequence, fleetConformance, junitTests, licenseCheck, noDebugOutput, secretScan } from '../steps.js';
 import { confidentiality } from '../confidentiality.js';
 import { run, trackedFiles } from '../shell.js';
 
@@ -46,6 +46,10 @@ export function phpLint({ php = 'php', roots = PHP_ROOTS, batch = 50 } = {}) {
  * @param {string[]} [o.testArgv]    test command; must write JUnit to o.junit
  * @param {string} [o.junit]         JUnit path relative to the repo
  * @param {string[]} [o.debugRoots]  roots for no_debug_output
+ * @param {object} [o.testEnv]       extra environment for the test command
+ * @param {string[][]} [o.assets]    asset build (e.g. npm ci + npm run build), run
+ *                                   in the blocking compile phase: page tests need
+ *                                   the Vite manifest
  */
 export function laravel({
   repo,
@@ -53,6 +57,8 @@ export function laravel({
   junit = 'storage/quality/junit.xml',
   testArgv = ['vendor/bin/pest', '--log-junit', 'storage/quality/junit.xml'],
   debugRoots = ['app', 'routes', 'config', 'database'],
+  testEnv = {},
+  assets = null,
 } = {}) {
   return {
     repo,
@@ -61,7 +67,7 @@ export function laravel({
       return r.code === 0 ? { php: r.output.trim() } : {};
     },
     phases: [
-      { name: 'compile', blocking: true, steps: [phpLint()] },
+      { name: 'compile', blocking: true, steps: [phpLint(), ...(assets ? [sequence('assets', assets)] : [])] },
       {
         name: 'dev_checks',
         steps: [
@@ -74,7 +80,7 @@ export function laravel({
           licenseCheck({ public: isPublic }),
         ],
       },
-      { name: 'test', steps: [junitTests({ argv: testArgv, reportPath: junit })] },
+      { name: 'test', steps: [junitTests({ argv: testArgv, reportPath: junit, env: testEnv })] },
       {
         name: 'security',
         steps: [

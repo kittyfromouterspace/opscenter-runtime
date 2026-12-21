@@ -86,6 +86,10 @@ export function licenseCheck({ public: isPublic = false } = {}) {
 
 // --- no_debug_output: debugging calls in production code, with the ratchet --
 
+// Whole-line comments (//, #, /* and docblock * lines) are commented-out code
+// or prose, not output. A trailing comment after code still counts.
+const COMMENT_LINE = /^\s*(\/\/|#|\/\*|\*)/;
+
 export function noDebugOutput({ pattern, roots, exts, name = 'no_debug_output' }) {
   return {
     name,
@@ -105,6 +109,7 @@ export function noDebugOutput({ pattern, roots, exts, name = 'no_debug_output' }
         }
         scanned++;
         text.split(/\r?\n/).forEach((line, i) => {
+          if (COMMENT_LINE.test(line)) return;
           if (pattern.test(line) && !isKnown(known, name, rel, i + 1)) fresh.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`);
         });
       }
@@ -194,21 +199,22 @@ export function sequence(name, argvs, { when, audit } = {}) {
  * failing test FILES: `test:<path>` entries are known red files, anything else
  * red fails the gate. A suite that produced no report is an error, never a pass.
  */
-export function junitTests({ name = 'test', argv, reportPath, fileAttr = 'file' }) {
+export function junitTests({ name = 'test', argv, reportPath, fileAttr = 'file', env = {} }) {
   return {
     name,
     audit: 'strict',
     async run(ctx) {
       const report = join(ctx.cwd, reportPath);
       rmSync(report, { force: true });
-      const { code, output } = await run(argv, { cwd: ctx.cwd, env: ctx.env });
+      const { code, output } = await run(argv, { cwd: ctx.cwd, env: { ...ctx.env, ...env } });
       if (!existsSync(report)) return error(`FAIL: ${argv.join(' ')} exited ${code} and wrote no ${reportPath}\n${output}`);
       const xml = readFileSync(report, 'utf8');
       const failed = new Set();
       for (const m of xml.matchAll(/<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g)) {
         if (!m[3] || !/<(failure|error)\b/.test(m[3])) continue;
         const attr = new RegExp(`\\b${fileAttr}="([^"]+)"`).exec(m[1]);
-        const file = attr ? attr[1].replace(ctx.cwd.replace(/\/?$/, '/'), '') : '(unknown file)';
+        // Pest writes file="path::test name"; the ratchet works on files.
+        const file = attr ? attr[1].split('::')[0].replace(ctx.cwd.replace(/\/?$/, '/'), '') : '(unknown file)';
         failed.add(file);
       }
       const total = (xml.match(/<testcase\b/g) || []).length;
