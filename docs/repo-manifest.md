@@ -64,3 +64,17 @@ gate run; without a manifest the step skips (opt-in).
 Changing the schema: add keys freely (readers ignore unknown keys); bump
 `schema` only for a breaking change, and teach the step both versions for
 one rollout.
+
+## PHP package release (split repository)
+
+The PHP package is published as its own repository so Composer can install
+it: `kittyfromouterspace/opscenter-runtime-php`. At each runtime release,
+after the monorepo tag `vX.Y.Z` is signed:
+
+```bash
+git subtree split --prefix packages/php -b php-split vX.Y.Z
+git push git@github.com:kittyfromouterspace/opscenter-runtime-php.git php-split:main
+# sign the same version on the split commit, push the tag
+```
+
+Never commit to the split repository directly; it is rebuilt from here.

@@ -6,9 +6,21 @@ sealed-secret bootstrap, heartbeat, `/health`, metrics (schema v1).
 
 ## Install
 
-```sh
-composer require ops-center/runtime
+The package is not on Packagist. It is published as its own repository,
+`kittyfromouterspace/opscenter-runtime-php` (split from `packages/php` of
+the monorepo at each release, signed tags). Add it as a VCS repository and
+require a tag:
+
+```json
+"repositories": [
+    { "type": "vcs", "url": "https://github.com/kittyfromouterspace/opscenter-runtime-php" }
+],
+"require": {
+    "ops-center/runtime": "^1.1.1"
+}
 ```
+
+Use the https URL: the OpsCenter builder fetches over https only.
 
 ## Laravel
 
@@ -32,7 +44,16 @@ composer require ops-center/runtime
    Register your own probes via `OpsCenter\Runtime\Runtime`
    statics when needed.
 
-3. Guest supervisor (see the ops-center shim examples): run
+3. Logging: set `LOG_CHANNEL=opscenter` (OpsCenter does this for the
+   laravel stack). The provider defines that channel: RFC 3164 syslog over
+   UDP to the host (`SYSLOG_HOST`, else the default gateway; port
+   `SYSLOG_PORT`, else 514), app name `HEARTBEAT_PROJECT_SLUG`
+   (`OPSCENTER_APP_NAME` overrides), level `LOG_LEVEL` (default info). It
+   needs no `ext-sockets`. Laravel's own `syslog` channel writes to a local
+   syslog daemon, which the guest VM does not run, so its lines are lost.
+   An app that defines `logging.channels.opscenter` itself keeps its own.
+
+4. Guest supervisor (see the ops-center shim examples): run
    `php artisan opscenter:heartbeat --interval=60` and
    `opscenter:metrics --interval=60` as long-lived processes.
 
@@ -72,7 +93,7 @@ PHP shares nothing between requests, so `Bootstrap::run()` in
 wrapper and let workers inherit the environment:
 
 ```sh
-vendor/bin/opscenter-runtime-exec php-fpm -F
+vendor/bin/opscenter-runtime-exec php-fpm84 -F -y /opt/app/php-fpm.conf
 ```
 
 ```ini
@@ -80,6 +101,7 @@ vendor/bin/opscenter-runtime-exec php-fpm -F
 clear_env = no
 ```
 
-The wrapper fetches once and starts php-fpm with the bundle plus
+(`php-fpm84` is the binary in the OpsCenter guest image.) The wrapper
+fetches once and starts php-fpm with the bundle plus
 `OPSCENTER_RUNTIME_BOOTSTRAPPED=1`; `Bootstrap::run()` sees the marker and
 skips the fetch.
