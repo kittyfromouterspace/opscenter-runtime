@@ -9,6 +9,7 @@ use Illuminate\Support\ServiceProvider;
 use OpsCenter\Runtime\Bootstrap;
 use OpsCenter\Runtime\Health;
 use OpsCenter\Runtime\Runtime;
+use OpsCenter\Runtime\Syslog;
 
 /**
  * Laravel integration.
@@ -18,6 +19,8 @@ use OpsCenter\Runtime\Runtime;
  * safety net + the framework wiring:
  *   - idempotent Bootstrap::run() in register()
  *   - /health route (liveness only, DB-free)
+ *   - the `opscenter` log channel: UDP syslog to the host (the platform
+ *     sets LOG_CHANNEL=opscenter; the guest has no local syslog daemon)
  *   - opscenter:heartbeat / opscenter:metrics artisan commands
  *   - default probes: migrations pending (files vs migrations table),
  *     drain-safe via queue size when a draining probe isn't registered
@@ -41,6 +44,10 @@ final class RuntimeServiceProvider extends ServiceProvider
                 0,
                 $e
             );
+        }
+
+        if ($this->app->bound('config')) {
+            self::defineLogChannel($this->app['config']);
         }
 
         Runtime::registerMigrationsPending(function () {
@@ -78,6 +85,18 @@ final class RuntimeServiceProvider extends ServiceProvider
 
                 return response()->json($body);
             });
+        }
+    }
+
+    /**
+     * Define logging.channels.opscenter unless the app defines it itself.
+     *
+     * @param \Illuminate\Contracts\Config\Repository $config
+     */
+    public static function defineLogChannel($config): void
+    {
+        if ($config->get('logging.channels.opscenter') === null) {
+            $config->set('logging.channels.opscenter', Syslog::laravelChannel());
         }
     }
 

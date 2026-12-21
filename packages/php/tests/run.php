@@ -240,11 +240,79 @@ clear_env(['HEARTBEAT_ENDPOINT']);
 [$code, $body] = Health::handle();
 ok($code === 200 && $body['status'] === 'ok', 'health is 200 ok without DB');
 
+// --- Syslog: where Laravel logs go ------------------------------------------------
+
+use OpsCenter\Runtime\Syslog;
+
+clear_env(['SYSLOG_HOST', 'SYSLOG_PORT', 'OPSCENTER_APP_NAME', 'HEARTBEAT_PROJECT_SLUG']);
+$routes = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+    . "eth0\t0002A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n"
+    . "eth0\t00000000\t0101A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0\n";
+ok(Syslog::gatewayFromRouteTable($routes) === '192.168.1.1', 'syslog: gateway parsed from the default route (little-endian hex)');
+ok(Syslog::gatewayFromRouteTable("Iface\tDestination\tGateway\n") === null, 'syslog: no default route, no gateway');
+
+$dir = tmpdir('routes');
+file_put_contents($dir . '/route', $routes);
+ok(Syslog::host($dir . '/route') === '192.168.1.1', 'syslog: host falls back to the gateway');
+ok(Syslog::host($dir . '/missing') === '127.0.0.1', 'syslog: host falls back to loopback without a route table');
+putenv('SYSLOG_HOST=172.20.1.1');
+ok(Syslog::host($dir . '/route') === '172.20.1.1', 'syslog: SYSLOG_HOST wins');
+
+ok(Syslog::port() === 514, 'syslog: port 514 by default');
+putenv('SYSLOG_PORT=5514');
+ok(Syslog::port() === 5514, 'syslog: SYSLOG_PORT wins');
+
+ok(Syslog::appName() === 'php', 'syslog: app name falls back to php');
+putenv('HEARTBEAT_PROJECT_SLUG=space');
+ok(Syslog::appName() === 'space', 'syslog: app name is the project slug');
+putenv('OPSCENTER_APP_NAME=space-worker');
+ok(Syslog::appName() === 'space-worker', 'syslog: OPSCENTER_APP_NAME wins');
+
+$ch = Syslog::laravelChannel($dir . '/route');
+ok($ch['driver'] === 'monolog' && $ch['handler'] === 'OpsCenter\Runtime\Monolog\UdpSyslogHandler', 'syslog: channel uses the stream-based UDP handler (no ext-sockets)');
+ok($ch['handler_with']['host'] === '172.20.1.1' && $ch['handler_with']['port'] === 5514, 'syslog: channel host and port');
+ok($ch['handler_with']['ident'] === 'space-worker' && $ch['handler_with']['facility'] === LOG_LOCAL0, 'syslog: channel ident and facility');
+ok(($ch['level'] ?? null) === 'info', 'syslog: info and above by default');
+putenv('LOG_LEVEL=debug');
+ok(Syslog::laravelChannel($dir . '/route')['level'] === 'debug', 'syslog: LOG_LEVEL wins');
+clear_env(['SYSLOG_HOST', 'SYSLOG_PORT', 'OPSCENTER_APP_NAME', 'HEARTBEAT_PROJECT_SLUG', 'LOG_LEVEL']);
+
+if (class_exists(\Monolog\Logger::class)) {
+    $sock = stream_socket_server('udp://127.0.0.1:0', $errno, $errstr, STREAM_SERVER_BIND);
+    $port = (int) substr(strrchr(stream_socket_get_name($sock, false), ':'), 1);
+    stream_set_timeout($sock, 2);
+    putenv('SYSLOG_HOST=127.0.0.1');
+    putenv('SYSLOG_PORT=' . $port);
+    putenv('HEARTBEAT_PROJECT_SLUG=space');
+    $c = Syslog::laravelChannel();
+    $handler = new $c['handler'](...$c['handler_with']);
+    $logger = new \Monolog\Logger('production', [$handler]);
+    $logger->error('payment webhook failed', ['order' => 42]);
+    $buf = stream_socket_recvfrom($sock, 8192);
+    ok(is_string($buf) && preg_match('/^<131>\w{3} [ \d]\d \d\d:\d\d:\d\d \S+ space\[\d+\]: .*payment webhook failed/', $buf) === 1, 'syslog: a record arrives over UDP as RFC 3164 from the app');
+    fclose($sock);
+    ok(!extension_loaded('sockets'), 'syslog: delivered without ext-sockets');
+    ok(\OpsCenter\Runtime\Monolog\UdpSyslogHandler::bsdTimestamp(1767225600 + 3 * 86400 + 3723) === 'Jan  4 01:02:03', 'syslog: BSD timestamp pads the day with a space');
+    clear_env(['SYSLOG_HOST', 'SYSLOG_PORT', 'HEARTBEAT_PROJECT_SLUG']);
+} else {
+    echo "skip - monolog not installed (UDP delivery test needs composer install with require-dev)\n";
+}
+
 // --- Laravel provider (optional) ----------------------------------------------
 
 if (class_exists(\OpsCenter\Runtime\Laravel\RuntimeServiceProvider::class)) {
     ok(true, 'Laravel provider class loads (illuminate present)');
     ok(is_subclass_of(\OpsCenter\Runtime\Laravel\HeartbeatCommand::class, \Illuminate\Console\Command::class), 'HeartbeatCommand extends Illuminate Console Command');
+
+    $app = new \Illuminate\Container\Container();
+    $config = new \Illuminate\Config\Repository(['logging' => ['channels' => ['single' => ['driver' => 'single']]]]);
+    $app->instance('config', $config);
+    \OpsCenter\Runtime\Laravel\RuntimeServiceProvider::defineLogChannel($config);
+    ok(($config->get('logging.channels.opscenter.handler') ?? null) === 'OpsCenter\Runtime\Monolog\UdpSyslogHandler', 'provider defines the opscenter log channel');
+    ok($config->get('logging.channels.single.driver') === 'single', 'provider leaves the other channels alone');
+    $config->set('logging.channels.opscenter', ['driver' => 'custom', 'via' => 'App\Logging\Mine']);
+    \OpsCenter\Runtime\Laravel\RuntimeServiceProvider::defineLogChannel($config);
+    ok($config->get('logging.channels.opscenter.driver') === 'custom', 'provider keeps an opscenter channel the app defines itself');
 } else {
     echo "skip - illuminate not installed (provider tests need composer install with require-dev)\n";
 }

@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.1 — 2026-12-21
+
+### PHP
+
+* **Logs reach VictoriaLogs.** New `opscenter` log channel, defined by
+  `RuntimeServiceProvider`: RFC 3164 syslog over UDP to the host, the same
+  rules as the Elixir `SyslogLogger` (`OpsCenter\Runtime\Syslog`,
+  `OpsCenter\Runtime\Monolog\UdpSyslogHandler`; no `ext-sockets` needed).
+  Laravel's `syslog` channel, which OpsCenter used to select, writes to a
+  local syslog daemon the guest does not run.
+* **Installable.** Published as `kittyfromouterspace/opscenter-runtime-php`
+  (split from `packages/php` at each release, signed tags); install it as a
+  Composer `vcs` repository. `composer.json` no longer hard-codes
+  `"version"`, so the tag decides it.
+
+Elixir and Python: version only.
+
 ## 1.1.0 — 2026-12-18
 
 ### Security (B-4850)
