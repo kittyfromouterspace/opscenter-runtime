@@ -2,6 +2,13 @@
 
 ## 1.2.0 — unreleased
 
+### Quality gate for PHP and Node repos (new)
+
+* `opscenter-runtime/quality` and the `opscenter-quality` CLI: the quality
+  gate contract (blocking compile, per-step logs, allowlist ratchet,
+  Auditor, `gate-report.json`, `ops-center/quality-gate` attestation) for
+  repos that are not Elixir, with `laravel` and `nextjs` presets.
+
 ### Node (new)
 
 * New package `opscenter-runtime` for Node apps (`packages/node`), with the

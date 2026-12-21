@@ -83,3 +83,9 @@ log.send('payment captured', 'info');
 ```sh
 npm test   # node --test test/
 ```
+
+## Quality gate
+
+`opscenter-quality` runs the OpsCenter quality gate for PHP and Node repos —
+same steps, logs, report and commit status as the Elixir gate. See
+`docs/quality-gate.md` in the repository root.
