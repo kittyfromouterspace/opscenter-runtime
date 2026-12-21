@@ -7,11 +7,30 @@
   "main": "./src/index.js",
   "types": "./src/index.d.ts",
   "exports": {
-    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" },
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./quality": "./src/quality/index.js",
+    "./quality/presets/laravel": "./src/quality/presets/laravel.js",
+    "./quality/presets/nextjs": "./src/quality/presets/nextjs.js",
     "./package.json": "./package.json"
   },
-  "bin": { "opscenter-runtime-exec": "./bin/opscenter-runtime-exec.js" },
-  "files": ["src", "bin", "README.md", "LICENSE", "NOTICE"],
-  "engines": { "node": ">=20" },
-  "scripts": { "test": "node --test test/" }
+  "bin": {
+    "opscenter-runtime-exec": "./bin/opscenter-runtime-exec.js",
+    "opscenter-quality": "./bin/opscenter-quality.js"
+  },
+  "files": [
+    "src",
+    "bin",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/"
+  }
 }

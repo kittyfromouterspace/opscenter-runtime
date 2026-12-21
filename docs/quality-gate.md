@@ -168,3 +168,27 @@ home builder            # /home/builder in a build image
    (see [repo-manifest.md](repo-manifest.md)), and set up the
    confidentiality denylist (above).
 6. Run `gate` green, then keep it red-to-green via the allowlist ratchet.
+
+## PHP and Node repos
+
+The same contract ships in the Node package as `opscenter-runtime/quality`
+with the `opscenter-quality` CLI (`gate`, `fix`, `attest`, `list`, `<step>`).
+A repo describes its steps in `quality.config.mjs`, usually from a preset:
+
+```js
+// quality.config.mjs — a Laravel app
+import { laravel } from 'opscenter-runtime/quality/presets/laravel';
+export default laravel({ repo: 'my-app' });
+```
+
+```js
+// quality.config.mjs — a Next.js app with its own baseline-gated typecheck
+import { nextjs } from 'opscenter-runtime/quality/presets/nextjs';
+export default nextjs({
+  repo: 'my-shop',
+  compile: [['npm', 'run', 'db:generate'], ['bash', 'scripts/ci/typecheck-gate.sh']],
+});
+```
+
+`scripts/quality.sh` stays a thin wrapper (`exec npx opscenter-quality "$@"`).
+The presets and the design are in [plans/quality-gate-php-node.md](plans/quality-gate-php-node.md).
