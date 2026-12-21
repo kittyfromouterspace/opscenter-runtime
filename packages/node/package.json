@@ -1,0 +1,17 @@
+{
+  "name": "opscenter-runtime",
+  "version": "1.2.0",
+  "description": "OpsCenter runtime contract for Node apps: sealed-secret bootstrap, health, heartbeat, metrics, syslog shipping",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" },
+    "./package.json": "./package.json"
+  },
+  "bin": { "opscenter-runtime-exec": "./bin/opscenter-runtime-exec.js" },
+  "files": ["src", "bin", "README.md", "LICENSE", "NOTICE"],
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test test/" }
+}

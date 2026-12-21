@@ -1,0 +1,85 @@
+# opscenter-runtime (Node)
+
+Makes a Node app runnable and observable by OpsCenter:
+- sealed-secret bootstrap;
+- `/health`;
+- heartbeat;
+- metrics;
+- log shipping to the host's syslog (and from there to VictoriaLogs).
+
+It follows the same wire contracts as the Elixir, PHP and Python packages in
+[opscenter-runtime](https://github.com/kittyfromouterspace/opscenter-runtime).
+
+Plain ES modules, Node >= 20, no dependencies, types included.
+
+## Install
+
+The package isn't on npm. Install it from its split repository at a signed tag:
+
+```json
+"dependencies": {
+  "opscenter-runtime": "github:kittyfromouterspace/opscenter-runtime-node#v1.2.0"
+}
+```
+
+## Run the server through `opscenter-runtime-exec`
+
+```sh
+opscenter-runtime-exec --syslog --heartbeat 60 --metrics 60 -- node server.js
+```
+
+It does the following:
+
+1. Fetches the secret bundle once, before the app starts. The boot token
+   `/run/ops/boot-token` is the switch: without it the command just runs
+   (local development).
+2. Starts the command with the bundle and `OPSCENTER_RUNTIME_BOOTSTRAPPED=1`
+   in its environment.
+3. Forwards SIGTERM, SIGINT and SIGHUP, and exits with the child's code.
+4. With `--syslog`, copies every stdout/stderr line to the host's syslog
+   (stderr as `err`) and still passes it through.
+5. With `--heartbeat` and `--metrics`, reports every N seconds.
+
+If the bundle can't be fetched and there's no usable fallback, it exits 1
+without starting the command (fail closed).
+
+For a Next.js standalone build: `-- node .next/standalone/server.js`. Run a
+worker (BullMQ, …) the same way, without `--heartbeat`, so only one process
+per VM reports.
+
+## In code
+
+```js
+import { bootstrap, health, runtime, sendHeartbeat, pushMetrics, createSyslog } from 'opscenter-runtime';
+
+await bootstrap(); // no-op without a boot token, or when the exec wrapper already ran
+
+// Next.js route handler (app/api/health/route.ts)
+export function GET() {
+  const { status, body } = health();
+  return Response.json(body, { status });
+}
+
+runtime.registerMigrationsPending(() => pendingCount); // optional probes
+runtime.registerCollector(() => [{ name: 'jobs_waiting', kind: 'gauge', value: waiting }]);
+
+const log = createSyslog();
+log.send('payment captured', 'info');
+```
+
+## Environment
+
+| Variable | Meaning |
+|---|---|
+| `OPS_CENTER_URL` | Control-plane URL. Otherwise `/run/ops/endpoint` is read. |
+| `HEARTBEAT_ENDPOINT`, `HEARTBEAT_TOKEN`, `HEARTBEAT_PROJECT_SLUG` | Set by OpsCenter. Heartbeat and metrics are no-ops when unset. |
+| `METRICS_ENDPOINT`, `OPS_CENTER_METRICS_TOKEN` | Optional overrides. |
+| `SYSLOG_HOST`, `SYSLOG_PORT` | Default: the VM's default gateway, port 514. |
+| `OPSCENTER_APP_NAME` | Syslog app name. Default: the project slug. |
+| `OPSCENTER_PLAIN_HTTP_HOSTS` | Hostnames allowed over plain http. By default only https, loopback and private IP literals receive credentials. |
+
+## Development
+
+```sh
+npm test   # node --test test/
+```

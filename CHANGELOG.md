@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0 — unreleased
+
+### Node (new)
+
+* New package `opscenter-runtime` for Node apps (`packages/node`), with the
+  same contracts as the PHP, Python and Elixir packages:
+  * secret-bundle bootstrap (boot token, retry ladder, one-shot fallback,
+    fail closed, URL policy);
+  * heartbeat and metrics (schema v1);
+  * DB-free health;
+  * RFC 3164 UDP syslog.
+* `opscenter-runtime-exec` runs the server with the bundle. It forwards
+  signals and passes the exit code through. Optionally it copies
+  stdout/stderr to syslog (`--syslog`) and runs heartbeat and metrics loops.
+  Log shipping then needs no change in the app.
+* Distributed like the PHP package: split to
+  `kittyfromouterspace/opscenter-runtime-node`, installed from a signed tag.
+
 ## 1.1.2 — 2026-12-21
 
 * `LICENSE` and `NOTICE` ship inside `packages/php` and `packages/python`, so
