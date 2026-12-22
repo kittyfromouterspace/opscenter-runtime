@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.3 — 2026-12-22
+
+### Elixir
+
+* **One SSH key handling (B-5143).** New `OpsCenter.Runtime.SshKey`:
+  `private_key?/1`, `normalize/1` (a key pasted through a single-line form
+  field or with CRLF line endings is repaired; a well-formed key is
+  unchanged), `write!/2` (0600 before it holds the key, rename over the
+  target) and `with_key_file/2` (private temp dir, removed afterwards).
+  OpsCenter, the build agent and the agents add-on use it wherever a key
+  from a secret is written or stored.
+
+PHP and Python: version only.
+
 ## 1.1.2 — 2026-12-21
 
 * `LICENSE` and `NOTICE` ship inside `packages/php` and `packages/python`, so

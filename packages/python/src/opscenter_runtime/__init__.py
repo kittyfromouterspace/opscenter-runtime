@@ -9,4 +9,4 @@ from .heartbeat import HeartbeatSender
 from .metrics import MetricsPusher, normalize_metrics
 
 __all__ = ["Bootstrap", "HeartbeatSender", "MetricsPusher", "normalize_metrics"]
-__version__ = "1.1.2"
+__version__ = "1.1.3"
