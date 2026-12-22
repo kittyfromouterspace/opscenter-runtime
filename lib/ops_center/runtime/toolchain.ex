@@ -18,7 +18,11 @@ defmodule OpsCenter.Runtime.Toolchain do
        version dir of symlinks to the system musl `node` (asdf's nodejs plugin
        downloads glibc binaries that do not run on Alpine). PHP is Alpine's
        `phpNN` package for the pinned minor version, staged the same way
-       (B-5158).
+       (B-5158). For both, a minimal local plugin (`plugins/<tool>`: lists
+       the staged versions, refuses to install) is written when none exists,
+       so `asdf reshim` makes real shims. A consequence: `asdf plugin add
+       nodejs` then reports the plugin as already added; remove
+       `plugins/nodejs` first to use the upstream plugin instead.
     3. **One `MIX_HOME` per Elixir.** Hex and rebar archives are built for the
        Elixir that installed them; `env/2` points `MIX_HOME` at a per-Elixir
        directory and `ensure_mix_archives/2` installs Hex/rebar there
