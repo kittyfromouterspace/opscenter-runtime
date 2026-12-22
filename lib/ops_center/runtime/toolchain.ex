@@ -16,7 +16,9 @@ defmodule OpsCenter.Runtime.Toolchain do
        any pinned version that is missing: Erlang compiled from source against
        musl (the runtime VMs are Alpine), Elixir via asdf, and Node staged as a
        version dir of symlinks to the system musl `node` (asdf's nodejs plugin
-       downloads glibc binaries that do not run on Alpine).
+       downloads glibc binaries that do not run on Alpine). PHP is Alpine's
+       `phpNN` package for the pinned minor version, staged the same way
+       (B-5158).
     3. **One `MIX_HOME` per Elixir.** Hex and rebar archives are built for the
        Elixir that installed them; `env/2` points `MIX_HOME` at a per-Elixir
        directory and `ensure_mix_archives/2` installs Hex/rebar there
@@ -30,7 +32,7 @@ defmodule OpsCenter.Runtime.Toolchain do
 
   # The tools these VMs manage through asdf, in install order (Erlang first:
   # Elixir needs an OTP to run its `mix local.*` steps).
-  @tools ~w(erlang elixir nodejs)
+  @tools ~w(erlang elixir nodejs php)
 
   # Musl-friendly, headless Erlang build — the flags both bootstrap scripts used.
   @kerl_configure_options "--without-javac --without-odbc --without-wx --without-debugger " <>
@@ -251,8 +253,34 @@ defmodule OpsCenter.Runtime.Toolchain do
       File.ln_s!(source, link)
     end
 
+    ensure_local_plugin(asdf_dir, "nodejs")
     _ = run(opts, asdf(asdf_dir), ["reshim", "nodejs"])
     :ok
+  end
+
+  # PHP (B-5158): Alpine ships php82/php83/php84 side by side; the pin's
+  # major.minor picks the package, Alpine decides the patch level. The asdf-php
+  # plugin would compile PHP and every extension from source instead.
+  defp install("php", version, opts) do
+    asdf_dir = Keyword.fetch!(opts, :asdf_dir)
+    sys = Keyword.get(opts, :system_bin_dir, "/usr/bin")
+
+    with {:ok, package} <- php_package(version),
+         binary = Path.join(sys, package),
+         :ok <- ensure_system_php(binary, package, opts) do
+      bin = Path.join(install_dir(asdf_dir, "php", version), "bin")
+      File.mkdir_p!(bin)
+      link = Path.join(bin, "php")
+      _ = File.rm(link)
+      File.ln_s!(binary, link)
+
+      if version =~ ~r/\A\d\.\d\.\d+\z/,
+        do: log(opts, "==> php #{version}: #{package} from Alpine; Alpine sets the patch level")
+
+      ensure_local_plugin(asdf_dir, "php")
+      _ = run(opts, asdf(asdf_dir), ["reshim", "php"])
+      :ok
+    end
   end
 
   defp install(tool, version, opts) do
@@ -271,6 +299,71 @@ defmodule OpsCenter.Runtime.Toolchain do
       {output, _} ->
         {:error, output}
     end
+  end
+
+  @doc """
+  Alpine's package for a PHP pin: `"8.3"` or `"8.3.36"` -> `{:ok, "php83"}`.
+  Anything that is not `<major>.<minor>[.<patch>]` is refused, so a pin never
+  reaches apk as anything but a package name.
+  """
+  @spec php_package(String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  def php_package(version) when is_binary(version) do
+    case Regex.run(~r/\A(\d)\.(\d)(?:\.\d+)?\z/, version) do
+      [_, major, minor] -> {:ok, "php#{major}#{minor}"}
+      _ -> {:error, "php #{inspect(version)}: pin a major.minor version, e.g. 8.4 or 8.4.27"}
+    end
+  end
+
+  defp ensure_system_php(binary, package, opts) do
+    if File.exists?(binary) do
+      :ok
+    else
+      log(opts, "==> Installing #{package} (Alpine) for the PHP pin...")
+
+      {output, status} = run(opts, Keyword.get(opts, :apk, "apk"), ["add", "--no-cache", package])
+
+      cond do
+        File.exists?(binary) -> :ok
+        status == 0 -> {:error, "#{package} installed but #{binary} is missing: #{output}"}
+        true -> {:error, "apk add #{package} failed: #{output}"}
+      end
+    end
+  end
+
+  @doc """
+  asdf only makes shims for a tool that has a plugin. Tools staged here (Node,
+  PHP) have no upstream plugin installed, so write a minimal one when
+  `plugins/<tool>` does not exist: `bin/list-all` lists the staged versions
+  and `bin/install` refuses (this module installs). An existing plugin, such
+  as the upstream nodejs one, is left alone.
+  """
+  @spec ensure_local_plugin(Path.t(), String.t()) :: :ok
+  def ensure_local_plugin(asdf_dir, tool) do
+    plugin = Path.join([asdf_dir, "plugins", tool])
+
+    if !File.exists?(plugin) do
+      bin = Path.join(plugin, "bin")
+      File.mkdir_p!(bin)
+
+      write_script(Path.join(bin, "list-all"), """
+      #!/bin/sh
+      # Written by OpsCenter.Runtime.Toolchain: #{tool} versions are staged, not downloaded.
+      ls "${ASDF_DATA_DIR:-$HOME/.asdf}/installs/#{tool}" 2>/dev/null | tr '\\n' ' '
+      """)
+
+      write_script(Path.join(bin, "install"), """
+      #!/bin/sh
+      echo "#{tool} is installed by OpsCenter.Runtime.Toolchain (.tool-versions pin), not by asdf" >&2
+      exit 1
+      """)
+    end
+
+    :ok
+  end
+
+  defp write_script(path, content) do
+    File.write!(path, content)
+    File.chmod!(path, 0o755)
   end
 
   @doc """
