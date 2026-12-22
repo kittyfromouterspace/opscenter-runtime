@@ -81,6 +81,101 @@ defmodule OpsCenter.Runtime.ToolchainTest do
     end
   end
 
+  describe "php (B-5158)" do
+    test "php_package/1 maps a minor or patch pin to Alpine's phpNN" do
+      assert Toolchain.php_package("8.3") == {:ok, "php83"}
+      assert Toolchain.php_package("8.4.27") == {:ok, "php84"}
+      assert Toolchain.php_package("8.2.35") == {:ok, "php82"}
+      assert {:error, _} = Toolchain.php_package("8")
+      assert {:error, _} = Toolchain.php_package("latest")
+      assert {:error, _} = Toolchain.php_package("8.4;rm")
+    end
+
+    test "php is a managed tool: pinned, and in the env", %{tmp_dir: tmp} do
+      write_tv(tmp, "php 8.3.36\nnodejs 22.23.5\n")
+      assert Toolchain.read_pins(tmp) == %{"php" => "8.3.36", "nodejs" => "22.23.5"}
+
+      assert {"ASDF_PHP_VERSION", "8.3"} in Toolchain.env(%{"php" => "8.3"})
+    end
+
+    test "installs phpNN when missing, stages php, makes the plugin, reshims", %{tmp_dir: tmp} do
+      asdf = Path.join(tmp, "asdf")
+      sys = Path.join(tmp, "usr/bin")
+      File.mkdir_p!(sys)
+      {:ok, agent} = Agent.start_link(fn -> [] end)
+
+      run = fn exe, args, _opts ->
+        Agent.update(agent, &[{Path.basename(exe), args} | &1])
+        # apk "installs" the binary
+        if Path.basename(exe) == "apk", do: File.write!(Path.join(sys, "php83"), "")
+        {"", 0}
+      end
+
+      assert :ok =
+               Toolchain.ensure_installed(%{"php" => "8.3.30"},
+                 asdf_dir: asdf,
+                 run: run,
+                 system_bin_dir: sys,
+                 log: fn _ -> :ok end
+               )
+
+      assert [{"apk", ["add", "--no-cache", "php83"]}, {"asdf", ["reshim", "php"]}] =
+               agent |> Agent.get(& &1) |> Enum.reverse()
+
+      php = Path.join([Toolchain.install_dir(asdf, "php", "8.3.30"), "bin", "php"])
+      assert File.read_link!(php) == Path.join(sys, "php83")
+      assert File.regular?(Path.join([asdf, "plugins", "php", "bin", "list-all"]))
+      assert File.regular?(Path.join([asdf, "plugins", "php", "bin", "install"]))
+    end
+
+    test "no apk when the binary is already there", %{tmp_dir: tmp} do
+      asdf = Path.join(tmp, "asdf")
+      sys = Path.join(tmp, "usr/bin")
+      File.mkdir_p!(sys)
+      File.write!(Path.join(sys, "php84"), "")
+      {run, calls} = fake_runner(asdf)
+
+      assert :ok =
+               Toolchain.ensure_installed(%{"php" => "8.4"},
+                 asdf_dir: asdf,
+                 run: run,
+                 system_bin_dir: sys,
+                 log: fn _ -> :ok end
+               )
+
+      assert [{"asdf", ["reshim", "php"], _}] = calls.()
+    end
+
+    test "a pin that is not a PHP version is an install error", %{tmp_dir: tmp} do
+      asdf = Path.join(tmp, "asdf")
+      {run, calls} = fake_runner(asdf)
+
+      assert {:error, {"php", "latest", msg}} =
+               Toolchain.ensure_installed(%{"php" => "latest"}, asdf_dir: asdf, run: run, log: fn _ -> :ok end)
+
+      assert msg =~ "major.minor"
+      assert calls.() == []
+    end
+
+    test "apk without the binary afterwards is an install error", %{tmp_dir: tmp} do
+      asdf = Path.join(tmp, "asdf")
+      sys = Path.join(tmp, "usr/bin")
+      File.mkdir_p!(sys)
+      run = fn _exe, _args, _opts -> {"ERROR: unable to select packages: php79", 1} end
+
+      assert {:error, {"php", "7.9", msg}} =
+               Toolchain.ensure_installed(%{"php" => "7.9"},
+                 asdf_dir: asdf,
+                 run: run,
+                 system_bin_dir: sys,
+                 log: fn _ -> :ok end
+               )
+
+      assert msg =~ "php79"
+      refute File.exists?(Toolchain.install_dir(asdf, "php", "7.9"))
+    end
+  end
+
   describe "env/2 and mix_home/2" do
     test "pins every tool via ASDF_<TOOL>_VERSION, so the cwd does not matter" do
       assert Toolchain.env(%{"erlang" => "27.3", "elixir" => "1.18.4-otp-27", "nodejs" => "22"}) == [
@@ -171,6 +266,32 @@ defmodule OpsCenter.Runtime.ToolchainTest do
       assert File.read_link!(Path.join(bin, "npm")) == Path.join(sys, "npm")
       refute File.exists?(Path.join(bin, "npx"))
       assert [{"asdf", ["reshim", "nodejs"], _}] = calls.()
+
+      # B-5158: asdf only shims a tool that has a plugin; without one the
+      # reshim above failed and no node shim existed.
+      assert File.regular?(Path.join([asdf, "plugins", "nodejs", "bin", "list-all"]))
+    end
+
+    test "an existing nodejs plugin is left alone", %{tmp_dir: tmp} do
+      asdf = Path.join(tmp, "asdf")
+      plugin_bin = Path.join([asdf, "plugins", "nodejs", "bin"])
+      File.mkdir_p!(plugin_bin)
+      File.write!(Path.join(plugin_bin, "install"), "upstream")
+      sys = Path.join(tmp, "usr/bin")
+      File.mkdir_p!(sys)
+      File.write!(Path.join(sys, "node"), "")
+      {run, _calls} = fake_runner(asdf)
+
+      assert :ok =
+               Toolchain.ensure_installed(%{"nodejs" => "22.23.5"},
+                 asdf_dir: asdf,
+                 run: run,
+                 system_node: Path.join(sys, "node"),
+                 log: fn _ -> :ok end
+               )
+
+      assert File.read!(Path.join(plugin_bin, "install")) == "upstream"
+      refute File.exists?(Path.join(plugin_bin, "list-all"))
     end
 
     test "concurrent callers install a version once", %{tmp_dir: tmp} do

@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.4 — 2026-12-22
+
+### Elixir
+
+* **PHP from `.tool-versions` (B-5158).** `OpsCenter.Runtime.Toolchain`
+  manages `php` like Erlang, Elixir and Node: `php 8.3` (or `8.3.36`) selects
+  Alpine's `php83` package, installed with apk when its binary is missing and
+  staged under asdf's `installs/php/<pin>`; `env/2` sets `ASDF_PHP_VERSION`.
+  Alpine decides the patch level. New `php_package/1`.
+* **Real Node and PHP shims.** asdf only shims a tool that has a plugin, so
+  `ensure_local_plugin/2` writes a minimal one (`list-all`; `install`
+  refuses) when none exists. Before this the Node override's `asdf reshim
+  nodejs` failed and builds found the system `npm` on the PATH by accident.
+  An existing plugin is left alone.
+
+PHP and Python: version only.
+
 ## 1.1.3 — 2026-12-22
 
 ### Elixir
