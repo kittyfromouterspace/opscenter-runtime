@@ -60,6 +60,10 @@ defmodule OpsCenter.Runtime.Toolchain do
   walks to `/` and then `$HOME`, which on a build host reaches files that are
   not the project's (a cache root's or the developer's `~/.tool-versions`);
   pass the repo root so a subdirectory still finds the repo's file.
+
+  With `package_files: true` (B-18), a tool `.tool-versions` does not pin is
+  read from the project's package files in `dir`, see `package_pins/1`.
+  Order: `.tool-versions`, then package files, then `defaults`.
   """
   @spec read_pins(Path.t(), pins(), keyword()) :: pins()
   def read_pins(dir, defaults \\ %{}, opts \\ []) do
@@ -72,9 +76,80 @@ defmodule OpsCenter.Runtime.Toolchain do
         path -> path |> File.read!() |> parse()
       end
 
+    package_pins = if Keyword.get(opts, :package_files, false), do: package_pins(dir), else: %{}
+
     defaults
     |> Map.take(@tools)
+    |> Map.merge(package_pins)
     |> Map.merge(Map.take(file_pins, @tools))
+  end
+
+  @doc """
+  Versions a Node or PHP project states in its package files (B-18):
+
+    * Node: `.nvmrc`, then `.node-version`, then `package.json` `engines.node`;
+    * PHP: `composer.json` `require.php`, as `major.minor`.
+
+  A range gives its lowest version (`>=18.17.0 <23` -> `18.17.0`, `^8.2|^8.3`
+  -> `8.2`). Anything without a version number (`lts/*`, `*`) gives nothing,
+  so the default applies. A pin only ever holds digits and dots.
+  """
+  @spec package_pins(Path.t()) :: pins()
+  def package_pins(dir) do
+    %{"nodejs" => node_pin(dir), "php" => php_pin(dir)}
+    |> Enum.reject(fn {_, v} -> is_nil(v) end)
+    |> Map.new()
+  end
+
+  defp node_pin(dir) do
+    Enum.find_value([".nvmrc", ".node-version"], fn name ->
+      case File.read(Path.join(dir, name)) do
+        {:ok, content} -> exact_version(content)
+        _ -> nil
+      end
+    end) || dir |> json_at("package.json", ["engines", "node"]) |> lowest_version()
+  end
+
+  defp php_pin(dir) do
+    case dir |> json_at("composer.json", ["require", "php"]) |> lowest_version() do
+      nil ->
+        nil
+
+      version ->
+        case String.split(version, ".") do
+          [major, minor | _] -> "#{major}.#{minor}"
+          _ -> nil
+        end
+    end
+  end
+
+  # A whole file that is one version: `v22.11.0`, `22`.
+  defp exact_version(content) do
+    case Regex.run(~r/\A\s*v?(\d+(?:\.\d+){0,2})\s*\z/, content) do
+      [_, version] -> version
+      _ -> nil
+    end
+  end
+
+  # The first version in a range; `x`/`*` parts end it (`20.x` -> `20`).
+  defp lowest_version(range) when is_binary(range) do
+    case Regex.run(~r/(\d+)(?:\.(\d+))?(?:\.(\d+))?/, range, capture: :all_but_first) do
+      nil -> nil
+      parts -> parts |> Enum.reject(&(&1 == "")) |> Enum.join(".")
+    end
+  end
+
+  defp lowest_version(_), do: nil
+
+  defp json_at(dir, file, path) do
+    with {:ok, json} <- File.read(Path.join(dir, file)),
+         {:ok, %{} = data} <- Jason.decode(json) do
+      get_in(data, path)
+    else
+      _ -> nil
+    end
+  rescue
+    _ -> nil
   end
 
   @doc """
@@ -183,6 +258,36 @@ defmodule OpsCenter.Runtime.Toolchain do
       after
         File.rm_rf(stage)
       end
+    end
+  end
+
+  @doc """
+  Everything a project's pins need, in order: asdf itself (`ensure_asdf/1`),
+  every missing pin (`ensure_installed/2`), then Hex and rebar for the pinned
+  Elixir (`ensure_mix_archives/2`, only with an Elixir pin and
+  `:mix_home_base`). The one call every consumer makes (B-18): a fresh disk
+  has no asdf, and a consumer that skipped `ensure_asdf/1` failed every
+  install with `bin/asdf: :enoent`.
+
+  Takes the options of all three. Returns `:ok` or the first error:
+  `{:error, {"asdf", asdf_version, output}}`, an `ensure_installed/2` error,
+  or an `ensure_mix_archives/2` error.
+  """
+  @spec ensure(pins(), keyword()) ::
+          :ok | {:error, {String.t(), String.t(), String.t()}} | {:error, {String.t(), String.t()}}
+  def ensure(pins, opts) do
+    with :ok <- asdf_step(opts),
+         :ok <- ensure_installed(pins, opts) do
+      if Map.has_key?(pins, "elixir") and Keyword.has_key?(opts, :mix_home_base),
+        do: ensure_mix_archives(pins, opts),
+        else: :ok
+    end
+  end
+
+  defp asdf_step(opts) do
+    case ensure_asdf(opts) do
+      :ok -> :ok
+      {:error, output} -> {:error, {"asdf", Keyword.get(opts, :asdf_version, @asdf_release), output}}
     end
   end
 
@@ -318,19 +423,33 @@ defmodule OpsCenter.Runtime.Toolchain do
     end
   end
 
+  # `system_packages: :require` (B-18): the caller cannot run apk (the coding
+  # agent runs unprivileged), so a missing binary is an image problem to name,
+  # not an install to attempt.
   defp ensure_system_php(binary, package, opts) do
-    if File.exists?(binary) do
-      :ok
-    else
-      log(opts, "==> Installing #{package} (Alpine) for the PHP pin...")
+    cond do
+      File.exists?(binary) ->
+        :ok
 
-      {output, status} = run(opts, Keyword.get(opts, :apk, "apk"), ["add", "--no-cache", package])
+      Keyword.get(opts, :system_packages, :install) == :require ->
+        {:error,
+         "#{binary} is missing and this service does not install system packages: " <>
+           "add #{package} (and the extensions the project needs) to the image's packages file"}
 
-      cond do
-        File.exists?(binary) -> :ok
-        status == 0 -> {:error, "#{package} installed but #{binary} is missing: #{output}"}
-        true -> {:error, "apk add #{package} failed: #{output}"}
-      end
+      true ->
+        apk_add_php(binary, package, opts)
+    end
+  end
+
+  defp apk_add_php(binary, package, opts) do
+    log(opts, "==> Installing #{package} (Alpine) for the PHP pin...")
+
+    {output, status} = run(opts, Keyword.get(opts, :apk, "apk"), ["add", "--no-cache", package])
+
+    cond do
+      File.exists?(binary) -> :ok
+      status == 0 -> {:error, "#{package} installed but #{binary} is missing: #{output}"}
+      true -> {:error, "apk add #{package} failed: #{output}"}
     end
   end
 

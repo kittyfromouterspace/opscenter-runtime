@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.1.5 — 2026-12-23
+
+### Elixir
+
+* **One entry point: `Toolchain.ensure/2` (B-18).** asdf itself, then every
+  missing pin, then Hex and rebar for a pinned Elixir (with
+  `:mix_home_base`); the first error stops it. A consumer that called only
+  `ensure_installed/2` on a fresh disk failed every install with
+  `bin/asdf: :enoent` and retried forever.
+* **Pins from package files.** `read_pins/3` with `package_files: true`
+  fills a tool `.tool-versions` leaves out: Node from `.nvmrc`,
+  `.node-version` or `package.json` `engines.node`, PHP from `composer.json`
+  `require.php`. A range gives its lowest version; `lts/*` or `*` gives
+  nothing, so the default applies. Order: `.tool-versions`, package files,
+  defaults. New `package_pins/1`.
+* **Shared PHP helpers.** New `OpsCenter.Runtime.Toolchain.PHP`, moved from
+  the build agent: the default PHP, the base packages, the `composer.lock`
+  to Alpine extension mapping and the Composer installer check.
+* **`system_packages: :require`.** For a service that cannot run apk (an
+  unprivileged one): a missing `phpNN` binary is an error naming the packages
+  to add to the image, and no apk runs.
+
+PHP and Python: version only.
+
 ## 1.1.4 — 2026-12-22
 
 ### Elixir
