@@ -22,13 +22,20 @@ defmodule OpsCenter.Runtime do
       # Prometheus metrics — responds to GET /metrics
       plug OpsCenter.Runtime.MetricsPlug
 
-      # Hot upgrade API — responds to /runtime-upgrade/*
+      # Hot upgrade API — /runtime-upgrade/*, OFF unless upgrade_enabled: true
       forward "/runtime-upgrade", OpsCenter.Runtime.Plug
+
+  The hot upgrade endpoint answers 404 to every request until it is enabled
+  explicitly (`upgrade_enabled: true`); mount it only in apps that use hot
+  upgrades. When enabled, `POST /apply` accepts only a `.tar.gz` inside
+  `upgrade_dir`. See `OpsCenter.Runtime.Plug`.
 
   Configure in runtime.exs:
 
       config :ops_center_runtime,
+        upgrade_enabled: false,
         auth_token: System.get_env("UPGRADE_AUTH_TOKEN"),
+        upgrade_dir: "/var/lib/ops_center_runtime/upgrades",
         pubsub: MyApp.PubSub,
         otp_app: :my_app,
         release_lib: "/opt/app/lib",

@@ -39,7 +39,7 @@ npm. Same wire contracts and rules as the PHP package:
 
 Distribution mirrors PHP: a subtree split to the public
 `kittyfromouterspace/opscenter-runtime-node`, installed as
-`"opscenter-runtime": "github:kittyfromouterspace/opscenter-runtime-node#v1.2.0"`.
+`"opscenter-runtime": "github:kittyfromouterspace/opscenter-runtime-node#v1.3.0"`.
 
 ## Tests (red first)
 

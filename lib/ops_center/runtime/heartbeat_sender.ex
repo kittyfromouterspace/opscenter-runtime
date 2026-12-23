@@ -21,10 +21,20 @@ defmodule OpsCenter.Runtime.HeartbeatSender do
   `/etc/firecracker/<slug>.env` at deploy time:
 
       HEARTBEAT_ENDPOINT       e.g. https://ops.example.internal/api/internal/heartbeat
-      HEARTBEAT_TOKEN          shared bearer (same as INTERNAL_API_TOKEN)
+      HEARTBEAT_TOKEN          the bearer; see "Credential" below
       HEARTBEAT_PROJECT_SLUG   project slug, e.g. "my_app"
       SERVER_NAME              hosting server name
       RELEASE_NODE             release@cluster_ip — used as vm_name fallback
+
+  ### Credential
+
+  For a project with capability grants enabled (B-1452), `HEARTBEAT_TOKEN`
+  is a capability grant bound to one subject, the (project, server,
+  placement) the VM runs as: OpsCenter takes the project from the grant,
+  never from the payload, and the shared internal bearer is normally kept
+  out of the VM. For a project without grants, `EnvBuilder` still writes
+  the shared bearer here (the same value as `INTERNAL_API_TOKEN`). The
+  sender treats the token as opaque either way.
 
   If `HEARTBEAT_ENDPOINT` or `HEARTBEAT_TOKEN` are blank (dev/test, or
   first-boot before env is written) the sender starts but its tick is a

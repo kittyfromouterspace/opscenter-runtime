@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 — unreleased
+## 1.3.0 — unreleased
 
 ### Node (new)
 
@@ -17,6 +17,93 @@
   Log shipping then needs no change in the app.
 * Distributed like the PHP package: split to
   `kittyfromouterspace/opscenter-runtime-node`, installed from a signed tag.
+
+Elixir, PHP and Python: version only.
+
+## 1.2.0 — 2026-12-23
+
+### Elixir
+
+* **Breaking: the hot upgrade endpoint is off by default.**
+  `OpsCenter.Runtime.Plug` answers 404 to every request, before auth,
+  unless `config :ops_center_runtime, upgrade_enabled: true`. An app that
+  mounts `/runtime-upgrade` and uses hot upgrades must set it; every other
+  app now exposes nothing there.
+* **`POST /apply` is confined to `upgrade_dir`.** `tarball_path` must be an
+  absolute `.tar.gz` path inside `upgrade_dir` (default
+  `/var/lib/ops_center_runtime/upgrades`) once `..` and every symlink are
+  resolved; anything else answers 400, and the upgrade reads the resolved
+  path. Callers that copy the tarball to `/tmp` must copy it into
+  `upgrade_dir` instead (or set `upgrade_dir`).
+* **Token rotation.** `auth_token_previous` (env
+  `UPGRADE_AUTH_TOKEN_PREVIOUS`) is accepted alongside `auth_token` while it
+  is set; unset or empty accepts nothing extra. Both compare in constant
+  time.
+* **Docs.** `HeartbeatSender` describes `HEARTBEAT_TOKEN` as the subject's
+  capability grant (the shared bearer only for a project without grants).
+
+PHP and Python: version only.
+
+## 1.1.5 — 2026-12-23
+
+### Elixir
+
+* **One entry point: `Toolchain.ensure/2` (B-18).** asdf itself, then every
+  missing pin, then Hex and rebar for a pinned Elixir (with
+  `:mix_home_base`); the first error stops it. A consumer that called only
+  `ensure_installed/2` on a fresh disk failed every install with
+  `bin/asdf: :enoent` and retried forever.
+* **Pins from package files.** `read_pins/3` with `package_files: true`
+  fills a tool `.tool-versions` leaves out: Node from `.nvmrc`,
+  `.node-version` or `package.json` `engines.node`, PHP from `composer.json`
+  `require.php`. Only a constraint that names one version line counts
+  (Node `22`, `22.x`, `22.11.0`; PHP `8.3`, `8.3.*`, `~8.3.0`); a range
+  (`^8.2`, `>=20`) gives nothing, so the default applies and a build is never
+  moved to the oldest version a range allows. Order: `.tool-versions`,
+  package files, defaults. New `package_pins/1`.
+* **Shared PHP helpers.** New `OpsCenter.Runtime.Toolchain.PHP` with the
+  build agent's pure PHP helpers, renamed: `default_php` ->
+  `default_version/0`, `php_packages_for_lock` -> `packages_for_lock/2`,
+  `php_extension_packages_for_lock` -> `extension_packages_for_lock/2`, the
+  base list -> `base_packages/1`; `ext_package_names/1` and
+  `verify_composer_installer/2` keep their names. Same lists and behaviour.
+  The side-effecting parts (apk, Composer download) stay in the build agent.
+* **`system_packages: :require`.** For a service that cannot run apk (an
+  unprivileged one): a missing `phpNN` binary is an error naming the packages
+  to add to the image, and no apk runs.
+
+PHP and Python: version only.
+
+## 1.1.4 — 2026-12-22
+
+### Elixir
+
+* **PHP from `.tool-versions` (B-5158).** `OpsCenter.Runtime.Toolchain`
+  manages `php` like Erlang, Elixir and Node: `php 8.3` (or `8.3.36`) selects
+  Alpine's `php83` package, installed with apk when its binary is missing and
+  staged under asdf's `installs/php/<pin>`; `env/2` sets `ASDF_PHP_VERSION`.
+  Alpine decides the patch level. New `php_package/1`.
+* **Real Node and PHP shims.** asdf only shims a tool that has a plugin, so
+  `ensure_local_plugin/2` writes a minimal one (`list-all`; `install`
+  refuses) when none exists. Before this the Node override's `asdf reshim
+  nodejs` failed and builds found the system `npm` on the PATH by accident.
+  An existing plugin is left alone.
+
+PHP and Python: version only.
+
+## 1.1.3 — 2026-12-22
+
+### Elixir
+
+* **One SSH key handling (B-5143).** New `OpsCenter.Runtime.SshKey`:
+  `private_key?/1`, `normalize/1` (a key pasted through a single-line form
+  field or with CRLF line endings is repaired; a well-formed key is
+  unchanged), `write!/2` (0600 before it holds the key, rename over the
+  target) and `with_key_file/2` (private temp dir, removed afterwards).
+  OpsCenter, the build agent and the agents add-on use it wherever a key
+  from a secret is written or stored.
+
+PHP and Python: version only.
 
 ## 1.1.2 — 2026-12-21
 
