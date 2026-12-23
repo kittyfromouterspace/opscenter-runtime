@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.0 — 2026-12-23
+
+### Elixir
+
+* **Breaking: the hot upgrade endpoint is off by default.**
+  `OpsCenter.Runtime.Plug` answers 404 to every request, before auth,
+  unless `config :ops_center_runtime, upgrade_enabled: true`. An app that
+  mounts `/runtime-upgrade` and uses hot upgrades must set it; every other
+  app now exposes nothing there.
+* **`POST /apply` is confined to `upgrade_dir`.** `tarball_path` must be an
+  absolute `.tar.gz` path inside `upgrade_dir` (default
+  `/var/lib/ops_center_runtime/upgrades`) once `..` and every symlink are
+  resolved; anything else answers 400, and the upgrade reads the resolved
+  path. Callers that copy the tarball to `/tmp` must copy it into
+  `upgrade_dir` instead (or set `upgrade_dir`).
+* **Token rotation.** `auth_token_previous` (env
+  `UPGRADE_AUTH_TOKEN_PREVIOUS`) is accepted alongside `auth_token` while it
+  is set; unset or empty accepts nothing extra. Both compare in constant
+  time.
+* **Docs.** `HeartbeatSender` describes `HEARTBEAT_TOKEN` as the subject's
+  capability grant (the shared bearer only for a project without grants).
+
+PHP and Python: version only.
+
 ## 1.1.5 — 2026-12-23
 
 ### Elixir
