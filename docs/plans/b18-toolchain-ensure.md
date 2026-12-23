@@ -32,16 +32,20 @@ code the other needs:
   - Node: `.nvmrc`, then `.node-version`, then `package.json`
     `engines.node`.
   - PHP: `composer.json` `require.php`.
-  - A range gives its lowest version: `^8.2` or `>=8.2 <9` give `8.2`,
-    `>=20` gives `20`, `lts/*` or anything unreadable gives nothing (the
-    default applies). Only Node and PHP: an Elixir project pins Erlang and
+  - Only a constraint that names one version line counts: Node `22`,
+    `22.x`, `v22.11.0`; PHP `8.3`, `8.3.*`, `8.3.36`, `~8.3.0`. A range
+    (`^8.2`, `>=20`, `^8.2|^8.3`, `~8.3`), `lts/*` or anything unreadable
+    gives nothing, so the default applies. (First merged with "a range gives
+    its lowest version"; that would have moved a `^8.2` project from the
+    default 8.4 to 8.2, so it was changed before the tag.) Only Node and PHP: an Elixir project pins Erlang and
     Elixir in `.tool-versions`, and `mix.exs` cannot name an OTP.
 - Option `system_packages: :require` (default `:install`): when the `phpNN`
   binary is missing, return an error naming the packages to add to the
   image, instead of running `apk add`.
 
-New `OpsCenter.Runtime.Toolchain.PHP`, moved from the build agent's
-`BuildAgent.Profiles.Toolchain`, unchanged in behaviour:
+New `OpsCenter.Runtime.Toolchain.PHP`, the pure helpers of the build agent's
+`BuildAgent.Profiles.Toolchain`, same behaviour, renamed where noted
+(`default_php`, `php_packages_for_lock`, `php_extension_packages_for_lock`):
 
 - `default_version/0` (`8.4`), `base_packages/1`,
   `packages_for_lock/2`, `extension_packages_for_lock/2`,

@@ -12,12 +12,18 @@
 * **Pins from package files.** `read_pins/3` with `package_files: true`
   fills a tool `.tool-versions` leaves out: Node from `.nvmrc`,
   `.node-version` or `package.json` `engines.node`, PHP from `composer.json`
-  `require.php`. A range gives its lowest version; `lts/*` or `*` gives
-  nothing, so the default applies. Order: `.tool-versions`, package files,
-  defaults. New `package_pins/1`.
-* **Shared PHP helpers.** New `OpsCenter.Runtime.Toolchain.PHP`, moved from
-  the build agent: the default PHP, the base packages, the `composer.lock`
-  to Alpine extension mapping and the Composer installer check.
+  `require.php`. Only a constraint that names one version line counts
+  (Node `22`, `22.x`, `22.11.0`; PHP `8.3`, `8.3.*`, `~8.3.0`); a range
+  (`^8.2`, `>=20`) gives nothing, so the default applies and a build is never
+  moved to the oldest version a range allows. Order: `.tool-versions`,
+  package files, defaults. New `package_pins/1`.
+* **Shared PHP helpers.** New `OpsCenter.Runtime.Toolchain.PHP` with the
+  build agent's pure PHP helpers, renamed: `default_php` ->
+  `default_version/0`, `php_packages_for_lock` -> `packages_for_lock/2`,
+  `php_extension_packages_for_lock` -> `extension_packages_for_lock/2`, the
+  base list -> `base_packages/1`; `ext_package_names/1` and
+  `verify_composer_installer/2` keep their names. Same lists and behaviour.
+  The side-effecting parts (apk, Composer download) stay in the build agent.
 * **`system_packages: :require`.** For a service that cannot run apk (an
   unprivileged one): a missing `phpNN` binary is an error naming the packages
   to add to the image, and no apk runs.
