@@ -24,22 +24,25 @@ defmodule OpsCenter.Runtime.Toolchain.PackagePinsTest do
     assert pins(project(tmp, [{".node-version", "22.14.0"}]))["nodejs"] == "22.14.0"
   end
 
-  test "Node from package.json engines.node: a range gives its lowest version", %{tmp_dir: tmp} do
-    for {range, want} <- [
-          {">=20", "20"},
-          {"^22.11.0", "22.11.0"},
-          {">=18.17.0 <23", "18.17.0"},
-          {"~20.9", "20.9"},
-          {"20.x", "20"},
-          {"22", "22"}
+  test "Node from package.json engines.node: only one version line counts", %{tmp_dir: tmp} do
+    for {constraint, want} <- [
+          {"22", "22"},
+          {"v22.11.0", "22.11.0"},
+          {"22.x", "22"},
+          {"22.*", "22"},
+          {">=20", nil},
+          {"^22.11.0", nil},
+          {">=18.17.0 <23", nil},
+          {"~20.9", nil},
+          {"20 || 22", nil}
         ] do
-      dir = project(tmp, [{"package.json", Jason.encode!(%{"engines" => %{"node" => range}})}])
-      assert pins(dir)["nodejs"] == want, "engines.node #{range}"
+      dir = project(tmp, [{"package.json", Jason.encode!(%{"engines" => %{"node" => constraint}})}])
+      assert pins(dir)["nodejs"] == want, "engines.node #{constraint}"
     end
   end
 
   test ".nvmrc wins over .node-version, which wins over package.json", %{tmp_dir: tmp} do
-    pkg = Jason.encode!(%{"engines" => %{"node" => ">=18"}})
+    pkg = Jason.encode!(%{"engines" => %{"node" => "18"}})
 
     assert pins(project(tmp, [{".nvmrc", "22"}, {".node-version", "20"}, {"package.json", pkg}]))[
              "nodejs"
@@ -48,18 +51,28 @@ defmodule OpsCenter.Runtime.Toolchain.PackagePinsTest do
     assert pins(project(tmp, [{".node-version", "20"}, {"package.json", pkg}]))["nodejs"] == "20"
   end
 
-  test "PHP from composer.json require.php", %{tmp_dir: tmp} do
+  test "PHP from composer.json require.php: only one minor line counts", %{tmp_dir: tmp} do
     for {constraint, want} <- [
-          {"^8.2", "8.2"},
-          {">=8.3 <9", "8.3"},
-          {"~8.4.0", "8.4"},
+          {"8.3", "8.3"},
+          {"8.3.36", "8.3"},
           {"8.3.*", "8.3"},
-          {"^8.2|^8.3", "8.2"},
-          {">=8.2.0", "8.2"}
+          {"8.3.x", "8.3"},
+          {"~8.3.0", "8.3"},
+          {"^8.2", nil},
+          {">=8.3 <9", nil},
+          {"^8.2|^8.3", nil},
+          {">=8.2.0", nil},
+          {"~8.3", nil},
+          {"8", nil}
         ] do
       dir = project(tmp, [{"composer.json", Jason.encode!(%{"require" => %{"php" => constraint}})}])
       assert pins(dir)["php"] == want, "require.php #{constraint}"
     end
+  end
+
+  test "a PHP range keeps the default, so the agent tests what the build ships", %{tmp_dir: tmp} do
+    dir = project(tmp, [{"composer.json", Jason.encode!(%{"require" => %{"php" => "^8.2"}})}])
+    assert pins(dir, %{"php" => "8.4"})["php"] == "8.4"
   end
 
   test ".tool-versions wins over package files", %{tmp_dir: tmp} do
@@ -67,7 +80,7 @@ defmodule OpsCenter.Runtime.Toolchain.PackagePinsTest do
       project(tmp, [
         {".tool-versions", "nodejs 22.11.0\nphp 8.4\n"},
         {".nvmrc", "20"},
-        {"composer.json", Jason.encode!(%{"require" => %{"php" => "^8.2"}})}
+        {"composer.json", Jason.encode!(%{"require" => %{"php" => "8.2.*"}})}
       ])
 
     assert %{"nodejs" => "22.11.0", "php" => "8.4"} = pins(dir)

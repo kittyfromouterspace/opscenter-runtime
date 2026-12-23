@@ -90,9 +90,12 @@ defmodule OpsCenter.Runtime.Toolchain do
     * Node: `.nvmrc`, then `.node-version`, then `package.json` `engines.node`;
     * PHP: `composer.json` `require.php`, as `major.minor`.
 
-  A range gives its lowest version (`>=18.17.0 <23` -> `18.17.0`, `^8.2|^8.3`
-  -> `8.2`). Anything without a version number (`lts/*`, `*`) gives nothing,
-  so the default applies. A pin only ever holds digits and dots.
+  Only a constraint that names ONE version line counts: Node `22`, `22.x`,
+  `v22.11.0`; PHP `8.3`, `8.3.*`, `8.3.36`, `~8.3.0`. A range (`^8.2`,
+  `>=20`, `^8.2|^8.3`, `~8.3`) gives nothing, so the default applies. The
+  default is what the build ships, so a range must not quietly move a
+  project to the oldest version it allows. A pin only ever holds digits and
+  dots.
   """
   @spec package_pins(Path.t()) :: pins()
   def package_pins(dir) do
@@ -104,42 +107,35 @@ defmodule OpsCenter.Runtime.Toolchain do
   defp node_pin(dir) do
     Enum.find_value([".nvmrc", ".node-version"], fn name ->
       case File.read(Path.join(dir, name)) do
-        {:ok, content} -> exact_version(content)
+        {:ok, content} -> node_line(content)
         _ -> nil
       end
-    end) || dir |> json_at("package.json", ["engines", "node"]) |> lowest_version()
+    end) || dir |> json_at("package.json", ["engines", "node"]) |> node_line()
   end
 
-  defp php_pin(dir) do
-    case dir |> json_at("composer.json", ["require", "php"]) |> lowest_version() do
-      nil ->
-        nil
+  defp php_pin(dir), do: dir |> json_at("composer.json", ["require", "php"]) |> php_line()
 
-      version ->
-        case String.split(version, ".") do
-          [major, minor | _] -> "#{major}.#{minor}"
-          _ -> nil
-        end
+  # `22`, `v22.11.0`, `22.x`, `22.*`: the digits up to the first wildcard.
+  defp node_line(constraint) when is_binary(constraint) do
+    case Regex.run(~r/\A\s*v?(\d+)(?:\.(\d+|x|\*))?(?:\.(\d+|x|\*))?\s*\z/, constraint, capture: :all_but_first) do
+      nil -> nil
+      parts -> parts |> Enum.take_while(&(&1 =~ ~r/\A\d+\z/)) |> Enum.join(".")
     end
   end
 
-  # A whole file that is one version: `v22.11.0`, `22`.
-  defp exact_version(content) do
-    case Regex.run(~r/\A\s*v?(\d+(?:\.\d+){0,2})\s*\z/, content) do
-      [_, version] -> version
+  defp node_line(_), do: nil
+
+  # `8.3`, `8.3.36`, `8.3.*`, `8.3.x`, `~8.3.0` -> `8.3`.
+  defp php_line(constraint) when is_binary(constraint) do
+    case Regex.run(~r/\A\s*(?:(\d+)\.(\d+)(?:\.(?:\d+|\*|x))?|~(\d+)\.(\d+)\.\d+)\s*\z/, constraint) do
+      [_, major, minor] -> "#{major}.#{minor}"
+      [_, major, minor, _] -> "#{major}.#{minor}"
+      [_, "", "", major, minor] -> "#{major}.#{minor}"
       _ -> nil
     end
   end
 
-  # The first version in a range; `x`/`*` parts end it (`20.x` -> `20`).
-  defp lowest_version(range) when is_binary(range) do
-    case Regex.run(~r/(\d+)(?:\.(\d+))?(?:\.(\d+))?/, range, capture: :all_but_first) do
-      nil -> nil
-      parts -> parts |> Enum.reject(&(&1 == "")) |> Enum.join(".")
-    end
-  end
-
-  defp lowest_version(_), do: nil
+  defp php_line(_), do: nil
 
   defp json_at(dir, file, path) do
     with {:ok, json} <- File.read(Path.join(dir, file)),
