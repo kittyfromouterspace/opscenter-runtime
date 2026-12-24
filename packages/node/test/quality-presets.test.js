@@ -69,11 +69,15 @@ test('presets: compile is the only blocking phase; step names are unique', () =>
   }
 });
 
-test('laravel: an asset build joins the blocking compile phase', () => {
+test('laravel: a frontend build joins the blocking compile phase; opt-in skips unless set', async () => {
   const config = laravel({ repo: 'x', assets: [['npm', 'ci'], ['npm', 'run', 'build']] });
-  assert.deepEqual(config.phases[0].steps.map((s) => s.name), ['compile', 'assets']);
+  assert.deepEqual(config.phases[0].steps.map((s) => s.name), ['deps', 'compile', 'frontend_build']);
   assert.equal(config.phases[0].blocking, true);
-  assert.deepEqual(laravel({ repo: 'x' }).phases[0].steps.map((s) => s.name), ['compile']);
+  assert.deepEqual(laravel({ repo: 'x' }).phases[0].steps.map((s) => s.name), ['deps', 'compile']);
+  const optIn = laravel({ repo: 'x', assets: [[node, '-e', '0']], assetsOptIn: 'QUALITY_FULL' }).phases[0].steps[2];
+  assert.equal((await optIn.run({ cwd: tempDir(), env: {} })).status, 'skip');
+  assert.equal((await optIn.run({ cwd: tempDir(), env: { QUALITY_FULL: '0' } })).status, 'skip');
+  assert.equal((await optIn.run({ cwd: tempDir(), env: { QUALITY_FULL: '1' } })).status, 'ok');
 });
 
 test('laravel no_debug_output pattern', () => {

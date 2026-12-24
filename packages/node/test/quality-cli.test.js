@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defaultLogDir } from '../src/quality/logdir.js';
+import { resolveLogDir } from '../src/quality/logdir.js';
 import { gitRepo } from './quality-helpers.js';
 
 const BIN = fileURLToPath(new URL('../bin/opscenter-quality.js', import.meta.url));
@@ -26,7 +26,7 @@ test('CLI: function config, gate writes the report, list, single step, fix', asy
   assert.equal(gate.code, 0, gate.out);
   assert.match(gate.out, /✓ compile[\s\S]*✓ lint[\s\S]*== OK ==/);
   assert.match(gate.out, /attest: skip — .*not on a remote branch/);
-  const report = JSON.parse(readFileSync(join(defaultLogDir(dir), 'gate-report.json'), 'utf8'));
+  const report = JSON.parse(readFileSync(join((await resolveLogDir(dir)).dir, 'gate-report.json'), 'utf8'));
   assert.equal(report.repo, 'demo');
   assert.equal(report.status, 'ok');
   assert.ok(report.toolchain.node);

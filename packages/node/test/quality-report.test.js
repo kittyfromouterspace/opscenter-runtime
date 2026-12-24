@@ -58,7 +58,7 @@ test('attest posts success/failure on the SHA with the context', async () => {
   assert.ok(gh.includes(`repos/{owner}/{repo}/statuses/${SHA}`));
   assert.ok(gh.includes('state=failure'));
   assert.ok(gh.includes('context=ops-center/quality-gate'));
-  assert.ok(gh.includes('description=2 ok, 1 warning, 0 error, 0 skip'));
+  assert.ok(gh.includes('description=gate failed: 3 steps (2 ok, 1 warning, 0 error, 0 skip)'), gh.join(' '));
 });
 
 test('attest refuses: no report, dirty tree, stale SHA, unpushed commit; gh missing is a skip', async () => {
