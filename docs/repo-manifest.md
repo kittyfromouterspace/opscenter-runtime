@@ -78,3 +78,27 @@ git push git@github.com:kittyfromouterspace/opscenter-runtime-php.git php-split:
 ```
 
 Never commit to the split repository directly; it is rebuilt from here.
+
+## Node package release (split repository)
+
+npm can't install a package from a subdirectory of a git repository, so the
+Node package is published the same way:
+`kittyfromouterspace/opscenter-runtime-node`. At each runtime release, after
+the monorepo tag `vX.Y.Z` is signed:
+
+```bash
+git subtree split --prefix packages/node -b node-split vX.Y.Z
+git push git@github.com:kittyfromouterspace/opscenter-runtime-node.git node-split:main
+# sign the same version on the split commit, push the tag
+```
+
+The monorepo already holds `vX.Y.Z`, so sign the split tag under a temporary
+local name and push it as `refs/tags/vX.Y.Z` (the same applies to the PHP
+split). Before tagging, `npm pack --dry-run` in the split must list only
+`files` from `package.json`.
+
+An app pins it in `devDependencies`:
+`"opscenter-runtime": "github:kittyfromouterspace/opscenter-runtime-node#vX.Y.Z"`;
+the lockfile then pins the commit.
+
+Never commit to the split repository directly; it is rebuilt from here.

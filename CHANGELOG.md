@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 — unreleased
+## 1.3.0 — 2026-12-24
 
 ### Quality gate for PHP and Node repos (new)
 
