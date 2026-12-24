@@ -27,7 +27,8 @@ final class CronCheckin
 
     private HttpTransport $transport;
 
-    private ?float $startedAt = null;
+    /** @var array<string, float> start time per event name, so overlapping events keep their own */
+    private array $startedAt = [];
 
     public function __construct(?HttpTransport $transport = null)
     {
@@ -111,17 +112,25 @@ final class CronCheckin
     public function hooks(object $event, string $name): object
     {
         $event->before(function () use ($name): void {
-            $this->startedAt = microtime(true);
+            $this->startedAt[$name] = microtime(true);
             $this->ping($name, 'start');
         });
         $event->onSuccess(function () use ($name): void {
-            $this->ping($name, 'success', $this->startedAt === null ? null : self::elapsedMs($this->startedAt));
+            $this->ping($name, 'success', $this->elapsedFor($name));
         });
         $event->onFailure(function () use ($name): void {
-            $this->ping($name, 'fail', $this->startedAt === null ? null : self::elapsedMs($this->startedAt));
+            $this->ping($name, 'fail', $this->elapsedFor($name));
         });
 
         return $event;
+    }
+
+    private function elapsedFor(string $name): ?int
+    {
+        $started = $this->startedAt[$name] ?? null;
+        unset($this->startedAt[$name]);
+
+        return $started === null ? null : self::elapsedMs($started);
     }
 
     private static function elapsedMs(float $started): int
