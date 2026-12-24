@@ -253,6 +253,7 @@ export function junitTests({ name = 'test', argv, reportPath, fileAttr = 'file',
     audit: 'strict',
     testEnv,
     argvFor,
+    prepare,
     async run(ctx) {
       const report = resolve(ctx.cwd, valueOf(reportPath, ctx));
       const args = argvFor(ctx);

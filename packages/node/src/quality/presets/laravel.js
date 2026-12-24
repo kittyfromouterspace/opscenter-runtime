@@ -5,7 +5,7 @@
 // file-level ratchet, ExUnit-style count) → security (composer audit against
 // a baseline, PHPStan when the repo has it).
 import { randomBytes } from 'node:crypto';
-import { existsSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { availableParallelism } from 'node:os';
 import { commandIf, sequence, fleetConformance, junitTests, licenseCheck, noDebugOutput, secretScan, shellSyntax, composerAudit, command } from '../steps.js';
@@ -102,36 +102,90 @@ export function laravelTestEnv(extra = {}) {
     SESSION_DRIVER: 'array',
     QUEUE_CONNECTION: 'sync',
     MAIL_MAILER: 'array',
+    BROADCAST_CONNECTION: 'log',
+    BROADCAST_DRIVER: 'log',
+    FILESYSTEM_DISK: 'local',
     ...extra,
   };
 }
 
-/**
- * Before the suite: clear a cached config (it would override the env above);
- * without a Vite manifest, write public/hot so @vite tags render without a
- * frontend build; with Passport installed and no keys, generate a throwaway
- * pair. Whatever is created here is removed after the run.
- */
-export async function prepareLaravelTests({ cwd, env }) {
-  const made = [];
-  const log = [];
-  if (existsSync(join(cwd, 'artisan'))) {
-    const c = await run(['php', 'artisan', 'config:clear', '--no-interaction'], { cwd, env });
-    if (c.code !== 0) return { made, log: `php artisan config:clear exited ${c.code}\n${c.output}`, error: true };
-  }
-  if (existsSync(join(cwd, 'public')) && !existsSync(join(cwd, 'public/build/manifest.json')) && !existsSync(join(cwd, 'public/hot'))) {
-    writeFileSync(join(cwd, 'public/hot'), 'http://localhost:5173');
-    made.push('public/hot');
-    log.push('no frontend build: wrote public/hot for the test run');
-  }
-  if (existsSync(join(cwd, 'vendor/laravel/passport')) && !existsSync(join(cwd, 'storage/oauth-private.key')) && !existsSync(join(cwd, 'storage/oauth-public.key'))) {
-    const k = await run(['php', 'artisan', 'passport:keys', '--no-interaction'], { cwd, env });
-    if (k.code !== 0) return { made, log: [...log, `php artisan passport:keys exited ${k.code}\n${k.output}`].join('\n'), error: true };
-    made.push('storage/oauth-private.key', 'storage/oauth-public.key');
-    log.push('no Passport keys: generated a throwaway pair for the test run');
-  }
-  return { made, log: log.join('\n') };
+export const ENV_MARK = '# written by opscenter-quality (test step); safe to delete';
+
+// Boots the app the way a test does: it must have loaded the scratch env file,
+// and each expected config key must hold its default.
+const SELF_CHECK = `
+require "vendor/autoload.php";
+$app = require "bootstrap/app.php";
+$app->make(Illuminate\\Contracts\\Console\\Kernel::class)->bootstrap();
+$want = realpath(getenv("QG_SCRATCH_ENV"));
+$got = realpath($app->environmentFilePath()) ?: $app->environmentFilePath();
+$bad = [];
+if ($got !== $want) $bad[] = "loaded $got, not the scratch env file";
+foreach (json_decode(getenv("QG_EXPECT") ?: "{}", true) as $k => $v) {
+    if (config($k) !== $v) $bad[] = "$k is " . var_export(config($k), true) . ", expected " . var_export($v, true);
 }
+echo $bad ? implode("; ", $bad) : "ok";
+exit($bad ? 1 : 0);
+`;
+
+/**
+ * Before the suite:
+ * - keep the checkout's .env out of it. With APP_ENV set in the real
+ *   environment, Laravel loads .env.<APP_ENV> instead of .env when it exists,
+ *   so an empty, marked one is written for the run: every value is then the
+ *   gate's environment or a config/*.php default, as on a fresh checkout. A
+ *   developer's own file of that name is refused and never touched; a marked
+ *   leftover from a killed run is reused. A self-check boots the app and fails
+ *   unless it loaded the scratch file (and `expectConfig` keys hold their
+ *   defaults);
+ * - clear a cached config (it would override the env);
+ * - without a Vite manifest, write public/hot so @vite tags render without a
+ *   frontend build;
+ * - with Passport installed and no keys, generate a throwaway pair.
+ * Whatever is created here is removed after the run, pass or fail.
+ */
+export function laravelTestPreparer({ expectConfig = {} } = {}) {
+  return async function prepareLaravelTests({ cwd, env }) {
+    const made = [];
+    const log = [];
+    const fail = (line) => ({ made, log: [...log, line].join('\n'), error: true });
+    const appEnv = env?.APP_ENV;
+    const isApp = existsSync(join(cwd, 'artisan'));
+    if (isApp && appEnv) {
+      const name = `.env.${appEnv}`;
+      const file = join(cwd, name);
+      if (existsSync(file) && readFileSync(file, 'utf8').split('\n', 1)[0] !== ENV_MARK) {
+        return fail(`a local ${name} exists; Laravel would load it into the test run instead of the gate's environment.\nmove it aside and run the gate again (the gate never edits or moves it)`);
+      }
+      writeFileSync(file, `${ENV_MARK}\n`);
+      made.push(name);
+      log.push(`wrote an empty ${name}: the checkout's .env is not read during the run`);
+    }
+    if (isApp) {
+      const c = await run(['php', 'artisan', 'config:clear', '--no-interaction'], { cwd, env });
+      if (c.code !== 0) return fail(`php artisan config:clear exited ${c.code}\n${c.output}`);
+    }
+    if (isApp && appEnv && existsSync(join(cwd, 'bootstrap/app.php'))) {
+      const chk = await run(['php', '-r', SELF_CHECK], { cwd, env: { ...env, QG_SCRATCH_ENV: join(cwd, `.env.${appEnv}`), QG_EXPECT: JSON.stringify(expectConfig) } });
+      if (chk.code !== 0) return fail(`env self-check failed: ${chk.output.trim()}`);
+      log.push('env self-check: ok (only the gate environment and config defaults)');
+    }
+    if (existsSync(join(cwd, 'public')) && !existsSync(join(cwd, 'public/build/manifest.json')) && !existsSync(join(cwd, 'public/hot'))) {
+      writeFileSync(join(cwd, 'public/hot'), 'http://localhost:5173');
+      made.push('public/hot');
+      log.push('no frontend build: wrote public/hot for the test run');
+    }
+    if (existsSync(join(cwd, 'vendor/laravel/passport')) && !existsSync(join(cwd, 'storage/oauth-private.key')) && !existsSync(join(cwd, 'storage/oauth-public.key'))) {
+      const k = await run(['php', 'artisan', 'passport:keys', '--no-interaction'], { cwd, env });
+      if (k.code !== 0) return fail(`php artisan passport:keys exited ${k.code}\n${k.output}`);
+      made.push('storage/oauth-private.key', 'storage/oauth-public.key');
+      log.push('no Passport keys: generated a throwaway pair for the test run');
+    }
+    return { made, log: log.join('\n') };
+  };
+}
+
+export const prepareLaravelTests = laravelTestPreparer();
 
 /**
  * @param {object} o
@@ -143,6 +197,7 @@ export async function prepareLaravelTests({ cwd, env }) {
  *                                     QUALITY_TEST_SERIAL=1 turns it off, QUALITY_TEST_PROCESSES=N sizes it
  * @param {object} [o.testEnv]         extra environment for the test command
  * @param {boolean} [o.isolatedTestEnv]  false: don't impose laravelTestEnv (the suite needs a real DB)
+ * @param {object} [o.expectConfig]   config keys the env self-check asserts hold these values
  * @param {string[]} [o.debugRoots]    roots for no_debug_output
  * @param {string} [o.auditBaseline]   known composer advisories (warning, not error)
  * @param {boolean} [o.formatWarnOnly] Pint findings are a warning
@@ -161,6 +216,7 @@ export function laravel({
   debugRoots = ['app', 'routes', 'config', 'database'],
   testEnv = {},
   isolatedTestEnv = true,
+  expectConfig = {},
   auditBaseline = 'config/quality_audit_baseline.txt',
   formatWarnOnly = false,
   secretHistory = false,
@@ -209,7 +265,7 @@ export function laravel({
             argv: testArgv || pestArgv,
             reportPath: junitPath,
             env: () => (isolatedTestEnv ? laravelTestEnv(testEnv) : { ...testEnv }),
-            prepare: prepareLaravelTests,
+            prepare: laravelTestPreparer({ expectConfig }),
           }),
         ],
       },

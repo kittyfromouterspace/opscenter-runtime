@@ -1,4 +1,4 @@
-export { runGate, runFix, runOne, formatReport, planned, subset, toolchainMismatch } from './gate.js';
+export { runGate, runFix, runOne, formatReport, planned, subset, toolchainMismatch, toolchainDrift } from './gate.js';
 export { command, commandIf, sequence, junitTests, junitSummary, secretScan, licenseCheck, noDebugOutput, fleetConformance, shellSyntax, composerAudit } from './steps.js';
 export { confidentiality } from './confidentiality.js';
 export * as report from './report.js';

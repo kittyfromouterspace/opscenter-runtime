@@ -39,17 +39,43 @@ async function runStep(step, ctx) {
   return { ...result, durationMs: Date.now() - started };
 }
 
-/** Required pins from .tool-versions (`nodejs`, `php`) that the running toolchain misses. */
-export function toolchainMismatch(cwd, actual) {
+const NUMERIC = /^\d+(\.\d+)*$/;
+
+/**
+ * Pins from .tool-versions (`nodejs`, `php`, …) against the running
+ * toolchain. A different major or minor is an error; a patch-level
+ * difference (same major.minor) is a warning. A pin with fewer parts is a
+ * prefix (`22` takes any 22.x, `8.4` any 8.4.x). Non-numeric pins (`system`,
+ * `ref:…`) compare exactly.
+ */
+export function toolchainDrift(cwd, actual) {
+  const errors = [];
+  const warnings = [];
   const file = join(cwd, '.tool-versions');
-  if (!existsSync(file)) return [];
-  const out = [];
+  if (!existsSync(file)) return { errors, warnings };
   for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
     const [tool, want] = line.replace(/#.*/, '').trim().split(/\s+/);
     const key = tool === 'nodejs' ? 'node' : tool;
-    if (want && key in actual && actual[key] !== want) out.push(`${tool} ${want} pinned in .tool-versions, running ${actual[key]}`);
+    if (!want || !(key in actual)) continue;
+    const found = String(actual[key]);
+    if (found === want) continue;
+    const msg = `${tool} ${want} pinned in .tool-versions, found ${found}`;
+    if (!NUMERIC.test(want) || !NUMERIC.test(found)) {
+      errors.push(msg);
+      continue;
+    }
+    const w = want.split('.');
+    const f = found.split('.');
+    if (w.every((part, i) => part === f[i])) continue; // a shorter pin is a prefix
+    if (w[0] === f[0] && w[1] === f[1]) warnings.push(`${msg} (patch-level difference)`);
+    else errors.push(msg);
   }
-  return out;
+  return { errors, warnings };
+}
+
+/** The pins that block the gate (major/minor drift). */
+export function toolchainMismatch(cwd, actual) {
+  return toolchainDrift(cwd, actual).errors;
 }
 
 /** The config cut down to the named steps (a profile), phases and blocking kept. */
@@ -71,9 +97,16 @@ export async function runGate(config, { cwd = process.cwd(), env = process.env, 
   const results = {};
   const ctx = { cwd, env, logDir };
   if (ownReport) rmSync(reportPath(logDir), { force: true });
-  const mismatch = toolchainMismatch(cwd, toolchain);
-  if (mismatch.length) {
-    return { status: 'failed', results: { toolchain: { status: 'error', output: `FAIL: ${mismatch.join('; ')}`, durationMs: 0 } }, logDir, findings: [], toolchainError: true };
+  const drift = toolchainDrift(cwd, toolchain);
+  if (drift.errors.length) {
+    const output = `FAIL: ${[...drift.errors, ...drift.warnings].join('; ')}`;
+    writeLog(logDir, 'toolchain', output);
+    return { status: 'failed', results: { toolchain: { status: 'error', output, summary: drift.errors.join('; '), durationMs: 0 } }, logDir, findings: [], toolchainError: true };
+  }
+  if (drift.warnings.length) {
+    const summary = drift.warnings.join('; ');
+    results.toolchain = { status: 'warning', output: `WARNING: ${summary}`, summary, durationMs: 0 };
+    writeLog(logDir, 'toolchain', results.toolchain.output);
   }
   let halted = null;
   for (const phase of config.phases) {

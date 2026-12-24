@@ -221,18 +221,30 @@ calls the CLI with the app's config (`exec node <runtime>/bin/opscenter-quality.
   `:erlang.phash2(abs_path, 0x100000000)` as 8 lowercase hex digits. The
   runner uses `QUALITY_GATE_LOG_DIR` when set; otherwise it asks `erl` for
   the exact hash. Without `erl` it falls back to a sha1 dir and warns that
-  the harness won't find the report there. The tmp root follows
+  the harness won't find the report there. The harness hashes the
+  checkout path as given, while Node resolves symlinks, so the runner
+  hashes `$PWD` (unresolved) when it is the same directory as the working
+  directory. The tmp root follows
   `System.tmp_dir!/0`: the first writable dir of `TMPDIR`, `TEMP`, `TMP`,
   `/tmp`.
 - **Test count.** The `test` step's summary is always an ExUnit-style line
   built from the JUnit report, green or red:
   `3041 tests, 0 failures (17 skipped)`. Failures include errors. The
   harness reads it with ExUnit's summary pattern and holds a merge when
-  the count drops. The commit status description carries it too.
+  the count drops. The commit status description carries it too. A green
+  gate can report `N tests, M failures` with M > 0: those failures are all
+  in test files the allowlist ratchet lists as known red.
 - **No stale verdict.** `gate` removes the old `gate-report.json` before
   any step runs. A single step or a profile never writes one.
 - **Statuses** are `ok`, `warning`, `skip` and `error` (the overall status
   is `ok` or `failed`); `cache` is `{}`.
+- **Toolchain pins.** `.tool-versions` pins (`nodejs`, `php`, …) are
+  compared with the running toolchain before any step. A different major
+  or minor version fails the gate at once, with only a `toolchain` row. A
+  patch-level difference is a `warning` row named `toolchain` whose summary
+  names the pin and the version found, and every step still runs. A pin
+  with fewer parts is a prefix (`8.4` takes any 8.4.x); non-numeric pins
+  compare exactly.
 
 ### The laravel preset
 
@@ -245,10 +257,21 @@ calls the CLI with the app's config (`exec node <runtime>/bin/opscenter-quality.
 
 The test environment needs no `.env`. It sets `APP_ENV=testing`, a
 throwaway `APP_KEY` (new on every run, never a real key), sqlite in memory,
-array cache, session and mail, and the sync queue; `testEnv` adds the app's
-own keys over these (`isolatedTestEnv: false` turns them off for a suite
-that needs a real database). Before the run the preset clears a cached
-config. Without a Vite manifest it writes `public/hot`; with Passport
+array cache, session and mail, the sync queue, `log` broadcasting and the
+`local` disk; `testEnv` adds the app's own keys over these
+(`isolatedTestEnv: false` turns them off for a suite that needs a real
+database).
+
+A checkout's `.env` never reaches the suite either; on a laptop it may hold
+real keys. With `APP_ENV` set in the real environment, Laravel loads
+`.env.<APP_ENV>` instead of `.env` when that file exists, so the step writes
+an empty, marked `.env.testing` for the run and deletes it afterwards: every
+other value is a `config/*.php` default, as on a fresh checkout. Before Pest
+runs, a self-check boots the app and fails the step unless it loaded that
+file (and each `expectConfig` key holds its value, e.g.
+`{'app.domain': 'localhost'}`). A `.env.testing` you wrote yourself is never
+touched: the step fails and asks you to move it aside. A marked leftover
+from a killed run is reused. The preset also clears a cached config. Without a Vite manifest it writes `public/hot`; with Passport
 installed and no keys it generates a throwaway pair. Whatever it creates is
 removed after the run, pass or fail. Pest runs in parallel when paratest is
 installed (`QUALITY_TEST_SERIAL=1` turns that off,

@@ -24,6 +24,13 @@
   Pest in parallel when paratest is installed; `deps_audit` against an
   advisory baseline (known = warning, new = error) plus `npm audit` for
   production dependencies; optional opt-in `frontend_build`.
+* `.tool-versions` drift: a major/minor mismatch fails before any step; a
+  patch-level difference is a `toolchain` warning row and the steps run.
+* The checkout's `.env` never reaches the Laravel suite: an empty marked
+  `.env.testing` for the run, a self-check that it was loaded, a
+  developer's own `.env.testing` refused; `log` broadcasting, `local` disk.
+* The log dir hashes `$PWD` (unresolved) when it is the working directory,
+  as the harness hashes the path as given.
 * `secret_scan({history: true})` also scans git history; 0 commits scanned
   is a failure.
 * CLI: profiles (`precommit`, `prepush`) that write no report, `help`,

@@ -8,7 +8,7 @@
 //   3. otherwise sha1(abs path), flagged inexact so the CLI can warn that the
 //      harness won't find the report there.
 import { createHash } from 'node:crypto';
-import { accessSync, constants, statSync } from 'node:fs';
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { run } from './shell.js';
 
@@ -28,6 +28,21 @@ export function tmpRoot(env = process.env) {
   return '/tmp';
 }
 
+/**
+ * The harness hashes the checkout path as given; Node's process.cwd() has
+ * symlinks resolved. Use $PWD (unresolved) when it is the same directory.
+ */
+export function givenPath(cwd, env = process.env) {
+  const abs = resolve(cwd);
+  if (!env.PWD) return abs;
+  try {
+    if (realpathSync(env.PWD) === realpathSync(abs)) return resolve(env.PWD);
+  } catch {
+    // $PWD is gone or unreadable: use cwd
+  }
+  return abs;
+}
+
 const fallbackHash = (abs) => createHash('sha1').update(abs).digest('hex').slice(0, 8);
 
 const ERL_EVAL =
@@ -36,7 +51,7 @@ const ERL_EVAL =
 /** {dir, exact, source: 'QUALITY_GATE_LOG_DIR' | 'erl' | 'fallback'} */
 export async function resolveLogDir(cwd, { env = process.env } = {}) {
   if (env.QUALITY_GATE_LOG_DIR) return { dir: env.QUALITY_GATE_LOG_DIR, exact: true, source: 'QUALITY_GATE_LOG_DIR' };
-  const abs = resolve(cwd);
+  const abs = givenPath(cwd, env);
   const root = join(tmpRoot(env), 'quality-gate');
   const erl = await run(['erl', '-noshell', '-eval', ERL_EVAL, '-extra', abs], { env });
   const hash = erl.code === 0 ? erl.output.trim() : '';
@@ -47,6 +62,6 @@ export async function resolveLogDir(cwd, { env = process.env } = {}) {
 /** Sync, no erl: QUALITY_GATE_LOG_DIR or the fallback formula. */
 export function defaultLogDir(cwd, env = process.env) {
   if (env.QUALITY_GATE_LOG_DIR) return env.QUALITY_GATE_LOG_DIR;
-  const abs = resolve(cwd);
+  const abs = givenPath(cwd, env);
   return join(tmpRoot(env), 'quality-gate', `${basename(abs)}-${fallbackHash(abs)}`);
 }
