@@ -5,13 +5,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { resolveLogDir, defaultLogDir, tmpRoot } from '../src/quality/logdir.js';
 import { runGate } from '../src/quality/gate.js';
 import * as report from '../src/quality/report.js';
 import { junitTests, shellSyntax, composerAudit, junitSummary } from '../src/quality/steps.js';
-import { laravel, pintFormat, composerDeps } from '../src/quality/presets/laravel.js';
+import { laravel, pintFormat, composerDeps, laravelTestPreparer, ENV_MARK } from '../src/quality/presets/laravel.js';
 import { planned } from '../src/quality/gate.js';
 import { run } from '../src/quality/shell.js';
 import { gitRepo, step } from './quality-helpers.js';
@@ -291,6 +291,9 @@ test('laravel preset: the test env needs no .env (throwaway APP_KEY, sqlite in m
   assert.match(envA.APP_KEY, /^base64:[A-Za-z0-9+/]{43}=$/);
   assert.notEqual(envA.APP_KEY, envB.APP_KEY);
   assert.equal(envA.CASHIER_CURRENCY, 'eur');
+  assert.equal(envA.BROADCAST_CONNECTION, 'log');
+  assert.equal(envA.BROADCAST_DRIVER, 'log');
+  assert.equal(envA.FILESYSTEM_DISK, 'local');
   assert.equal(envB.CASHIER_CURRENCY, undefined);
 });
 
@@ -373,4 +376,124 @@ test('secret_scan history: zero commits scanned is a failure, not a clean scan',
   const r = await secretScan({ history: true }).run({ cwd: dir, env: withPath(bin) });
   assert.equal(r.status, 'error');
   assert.match(r.output, /0 commits/);
+});
+
+
+// --- a checkout's .env never reaches the suite --------------------------------
+
+// A fake php: `artisan config:clear` succeeds; `-r` (the self-check) passes
+// when QG_SCRATCH_ENV is the marked scratch file and FAKE_SELFCHECK isn't "bad".
+const fakePhp = () =>
+  fakeBin({
+    php: `if [ "$1" = artisan ]; then exit 0; fi
+if [ "$1" = -r ]; then
+  if [ "$FAKE_SELFCHECK" = bad ]; then echo "loaded /x/.env, not the scratch env file"; exit 1; fi
+  head -n1 "$QG_SCRATCH_ENV" | grep -q 'written by opscenter-quality' && { echo ok; exit 0; }
+  echo "scratch file not marked"; exit 1
+fi
+exit 0`,
+  });
+
+function laravelCheckout() {
+  const cwd = tempDir();
+  writeFileSync(join(cwd, 'artisan'), '');
+  mkdirSync(join(cwd, 'bootstrap'));
+  writeFileSync(join(cwd, 'bootstrap/app.php'), '');
+  writeFileSync(join(cwd, '.env'), 'APP_URL=https://real.example\nSOME_API_KEY=YOUR_API_KEY\n');
+  return cwd;
+}
+
+test('laravel test env: an empty marked .env.<APP_ENV> is written for the run, self-checked, and removed after', async () => {
+  const cwd = laravelCheckout();
+  const env = withPath(fakePhp(), { ...process.env, APP_ENV: 'testing' });
+  const p = await laravelTestPreparer()({ cwd, env });
+  assert.ok(!p.error, p.log);
+  assert.ok(p.made.includes('.env.testing'));
+  assert.equal(readFileSync(join(cwd, '.env.testing'), 'utf8'), `${ENV_MARK}\n`);
+  assert.match(p.log, /env self-check: ok/);
+  // Through junitTests: removed after the run, even a red one.
+  const logDir = tempDir();
+  const s = junitTests({
+    reportPath: join(logDir, 'j.xml'),
+    env: { APP_ENV: 'testing', PATH: env.PATH },
+    prepare: laravelTestPreparer(),
+    argv: [node, '-e', `require('fs').writeFileSync(${JSON.stringify(join(logDir, 'j.xml'))}, '<testsuites><testsuite tests="1" failures="1"><testcase file="a"><failure/></testcase></testsuite></testsuites>'); process.exit(1)`],
+  });
+  const r = await s.run({ cwd, env, logDir });
+  assert.equal(r.status, 'error');
+  assert.equal(existsSync(join(cwd, '.env.testing')), false);
+  assert.ok(existsSync(join(cwd, '.env')), 'the checkout .env is never touched');
+});
+
+test('laravel test env: a developer .env.testing is refused and left alone; a marked leftover is reused', async () => {
+  const cwd = laravelCheckout();
+  const env = withPath(fakePhp(), { ...process.env, APP_ENV: 'testing' });
+  writeFileSync(join(cwd, '.env.testing'), 'MINE=1\n');
+  const p = await laravelTestPreparer()({ cwd, env });
+  assert.equal(p.error, true);
+  assert.match(p.log, /a local \.env\.testing exists.*move it aside/s);
+  assert.deepEqual(p.made, []);
+  assert.equal(readFileSync(join(cwd, '.env.testing'), 'utf8'), 'MINE=1\n');
+  writeFileSync(join(cwd, '.env.testing'), `${ENV_MARK}\n`);
+  const again = await laravelTestPreparer()({ cwd, env });
+  assert.ok(!again.error, again.log);
+  assert.ok(again.made.includes('.env.testing'));
+});
+
+test('laravel test env: a failed self-check fails the step; expected config travels to it', async () => {
+  const cwd = laravelCheckout();
+  const bin = fakeBin({ php: `if [ "$1" = -r ]; then echo "$QG_EXPECT"; exit 1; fi; exit 0` });
+  const env = withPath(bin, { ...process.env, APP_ENV: 'testing' });
+  const p = await laravelTestPreparer({ expectConfig: { 'app.domain': 'localhost' } })({ cwd, env });
+  assert.equal(p.error, true);
+  assert.match(p.log, /env self-check failed: \{"app.domain":"localhost"\}/);
+  assert.ok(p.made.includes('.env.testing'), 'the scratch file is still cleaned up');
+  const bad = await laravelTestPreparer()({ cwd, env: withPath(fakePhp(), { ...process.env, APP_ENV: 'testing', FAKE_SELFCHECK: 'bad' }) });
+  assert.equal(bad.error, true);
+});
+
+test('laravel test env: without APP_ENV no scratch file (isolatedTestEnv: false)', async () => {
+  const cwd = laravelCheckout();
+  const env = withPath(fakePhp(), { ...process.env, APP_ENV: '' });
+  const p = await laravelTestPreparer()({ cwd, env });
+  assert.ok(!p.error);
+  assert.deepEqual(p.made, []);
+  assert.equal(existsSync(join(cwd, '.env.testing')), false);
+  assert.equal(existsSync(join(cwd, '.env.')), false);
+});
+
+test('laravel preset: its test step prepares with the scratch env and passes expectConfig', async () => {
+  const cwd = laravelCheckout();
+  const bin = fakeBin({ php: `if [ "$1" = -r ]; then echo "$QG_EXPECT"; exit 1; fi; exit 0` });
+  const t = planned(laravel({ repo: 'example_app', expectConfig: { 'app.domain': 'localhost' } })).find((s) => s.name === 'test');
+  const p = await t.prepare({ cwd, env: withPath(bin, { ...process.env, ...t.testEnv() }) });
+  assert.equal(p.error, true);
+  assert.match(p.log, /\{"app.domain":"localhost"\}/);
+  assert.ok(p.made.includes('.env.testing'));
+});
+
+// --- the harness hashes the path as given, Node resolves symlinks ---------------
+
+test('log dir: $PWD (unresolved) wins over a realpath cwd when both are the same directory', async () => {
+  const real = tempDir();
+  const link = join(tempDir(), 'checkout-link');
+  symlinkSync(real, link);
+  const base = { PATH: fakeBin({}), TMPDIR: '/tmp', QUALITY_GATE_LOG_DIR: '' };
+  const viaLink = await resolveLogDir(realpathSync(real), { env: { ...base, PWD: link } });
+  assert.match(viaLink.dir, /\/checkout-link-[0-9a-f]{8}$/);
+  assert.equal(defaultLogDir(realpathSync(real), { ...base, PWD: link }), viaLink.dir);
+  const elsewhere = await resolveLogDir(realpathSync(real), { env: { ...base, PWD: tempDir() } });
+  assert.doesNotMatch(elsewhere.dir, /checkout-link/);
+  const missing = await resolveLogDir(realpathSync(real), { env: { ...base, PWD: '/does/not/exist' } });
+  assert.equal(missing.dir, elsewhere.dir);
+});
+
+test('log dir: through a symlinked checkout it still equals the harness formula on the path as given', async (t) => {
+  if (!(await hasErl()) || !(await hasElixir())) return t.skip('erl/elixir not installed');
+  const real = tempDir();
+  const link = join(tempDir(), 'linked-é');
+  symlinkSync(real, link);
+  const env = { ...process.env, TMPDIR: tempDir(), QUALITY_GATE_LOG_DIR: '', PWD: link };
+  const want = execFileSync('elixir', ['-e', `abs = Path.expand(${JSON.stringify(link)}); hash = abs |> :erlang.phash2(0x100000000) |> Integer.to_string(16) |> String.downcase() |> String.pad_leading(8, "0"); IO.write(Path.join([System.tmp_dir!(), "quality-gate", "#{Path.basename(abs)}-#{hash}"]))`], { env }).toString();
+  assert.equal((await resolveLogDir(realpathSync(real), { env })).dir, want);
 });

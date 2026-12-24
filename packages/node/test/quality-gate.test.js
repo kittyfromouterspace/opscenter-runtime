@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readlinkSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { runGate, runOne, formatReport, toolchainMismatch } from '../src/quality/gate.js';
+import { runGate, runOne, formatReport, toolchainMismatch, toolchainDrift } from '../src/quality/gate.js';
+import { ROW } from '../src/quality/auditor.js';
 import { command } from '../src/quality/steps.js';
 import { tempDir } from './helpers.js';
 import { step } from './quality-helpers.js';
@@ -77,10 +78,50 @@ test('toolchain pins from .tool-versions must match', async () => {
   const cwd = tempDir();
   writeFileSync(join(cwd, '.tool-versions'), 'nodejs 22.1.0\nphp 8.4.1 # pinned\n');
   assert.deepEqual(toolchainMismatch(cwd, { node: '22.1.0', php: '8.4.1' }), []);
-  assert.deepEqual(toolchainMismatch(cwd, { node: '20.0.0' }), ['nodejs 22.1.0 pinned in .tool-versions, running 20.0.0']);
+  assert.deepEqual(toolchainMismatch(cwd, { node: '20.0.0' }), ['nodejs 22.1.0 pinned in .tool-versions, found 20.0.0']);
   const r = await runGate({ phases: [{ name: 'dev', steps: [step('a', ok)] }] }, { cwd, logDir: tempDir(), toolchain: { node: '20.0.0' } });
   assert.equal(r.status, 'failed');
   assert.equal(r.results.toolchain.status, 'error');
+});
+
+test('toolchain drift: major/minor mismatch is an error, patch-level a warning, a shorter pin is a prefix', () => {
+  const cwd = tempDir();
+  writeFileSync(join(cwd, '.tool-versions'), 'nodejs 22.23.5\nphp 8.4.27\n');
+  assert.deepEqual(toolchainDrift(cwd, { node: '22.23.5', php: '8.4.27' }), { errors: [], warnings: [] });
+  assert.deepEqual(toolchainDrift(cwd, { php: '8.4.28' }), { errors: [], warnings: ['php 8.4.27 pinned in .tool-versions, found 8.4.28 (patch-level difference)'] });
+  assert.deepEqual(toolchainDrift(cwd, { php: '8.5.0' }).errors, ['php 8.4.27 pinned in .tool-versions, found 8.5.0']);
+  assert.deepEqual(toolchainDrift(cwd, { node: '26.8.1' }).errors, ['nodejs 22.23.5 pinned in .tool-versions, found 26.8.1']);
+  assert.equal(toolchainDrift(cwd, { php: '9.4.27' }).errors.length, 1); // same minor, other major
+  assert.deepEqual(toolchainDrift(cwd, { php: '8.40.27' }).errors.length, 1); // 8.4 vs 8.40 is not a patch difference
+  writeFileSync(join(cwd, '.tool-versions'), 'nodejs 22\nphp 8.4\n');
+  assert.deepEqual(toolchainDrift(cwd, { node: '22.23.5', php: '8.4.28' }), { errors: [], warnings: [] });
+  assert.equal(toolchainDrift(cwd, { php: '8.5.1' }).errors.length, 1);
+  writeFileSync(join(cwd, '.tool-versions'), 'php 8.4.x\n');
+  assert.equal(toolchainDrift(cwd, { php: '8.4.28' }).errors.length, 1); // non-numeric pin: exact, never a patch warning
+  writeFileSync(join(cwd, '.tool-versions'), 'php system\n');
+  assert.equal(toolchainDrift(cwd, { php: '8.4.28' }).errors.length, 1); // non-numeric pins compare exactly
+  writeFileSync(join(cwd, '.tool-versions'), 'php 8.4.27\n');
+  assert.equal(toolchainDrift(cwd, { php: '8.4.27-rc1' }).errors.length, 1); // so does a non-numeric found version
+  // toolchainMismatch stays: the blocking (error) part only.
+  writeFileSync(join(cwd, '.tool-versions'), 'php 8.4.27\n');
+  assert.deepEqual(toolchainMismatch(cwd, { php: '8.4.28' }), []);
+});
+
+test('toolchain drift in a gate: a patch-level difference is a warning row and every step still runs', async () => {
+  const cwd = tempDir();
+  const logDir = tempDir();
+  writeFileSync(join(cwd, '.tool-versions'), 'php 8.4.27\n');
+  const r = await runGate({ phases: [{ name: 'dev', steps: [step('a', ok)] }] }, { cwd, logDir, toolchain: { php: '8.4.28' } });
+  assert.equal(r.status, 'ok');
+  assert.equal(r.results.a.status, 'ok');
+  assert.equal(r.results.toolchain.status, 'warning');
+  assert.equal(r.results.toolchain.summary, 'php 8.4.27 pinned in .tool-versions, found 8.4.28 (patch-level difference)');
+  assert.equal(r.results[ROW].status, 'ok', r.results[ROW].output);
+  assert.ok(existsSync(join(logDir, 'latest-toolchain.log')));
+  const minor = await runGate({ phases: [{ name: 'dev', steps: [step('a', ok)] }] }, { cwd, logDir, toolchain: { php: '8.3.9' } });
+  assert.equal(minor.status, 'failed');
+  assert.equal(minor.results.toolchain.status, 'error');
+  assert.equal(minor.results.a, undefined);
 });
 
 test('command step: exit 0 ok, non-zero error (or warning), missing binary reported', async () => {
