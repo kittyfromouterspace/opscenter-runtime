@@ -53,6 +53,13 @@ export async function checkin(name, status, { durationMs, error, env = process.e
 
 // Runs `job` between a start and a success/fail check-in and returns its
 // result. The job's own exception is rethrown after the fail check-in.
+// What a caught value may send: only an object's class (constructor name, or
+// its name). A thrown string, number or null can be anything, an id or a
+// person's name, so it sends no class at all.
+export function thrownClass(thrown) {
+  return thrown !== null && typeof thrown === 'object' ? errorClass(thrown) : undefined;
+}
+
 export async function withCheckin(name, job, opts = {}) {
   await checkin(name, 'start', opts);
   const started = Date.now();
@@ -61,7 +68,7 @@ export async function withCheckin(name, job, opts = {}) {
     await checkin(name, 'success', { ...opts, durationMs: Date.now() - started });
     return result;
   } catch (e) {
-    await checkin(name, 'fail', { ...opts, durationMs: Date.now() - started, error: e });
+    await checkin(name, 'fail', { ...opts, durationMs: Date.now() - started, error: thrownClass(e) });
     throw e;
   }
 }

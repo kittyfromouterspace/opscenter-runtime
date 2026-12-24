@@ -29,6 +29,12 @@
   fails the job.
 * PHP: `CronCheckin::hooks($event, $name)` wires a Laravel scheduler event's
   `before`/`onSuccess`/`onFailure`.
+  One instance can serve overlapping events: each event name keeps its own
+  start time.
+* Node: `withCronCheckin` sends a class only for a thrown object; a thrown
+  string, number or `null` sends none (it could be an id or a name).
+* The start ping can delay a job by at most 10 s (the request timeout) when
+  OpsCenter does not answer.
 
 Elixir: version only.
 

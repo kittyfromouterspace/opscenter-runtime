@@ -81,7 +81,7 @@ await cronCheckin('nightly-export', 'success', { durationMs: 1200 });
 ```
 
 Only the status, a duration and the error's class name are sent, never its
-message. A check-in never throws and never fails the job. Endpoint:
+message. A thrown string, number or `null` sends no class at all. A check-in never throws and never fails the job. When OpsCenter does not answer, the start ping can delay the job by at most 10 s (the request timeout). Endpoint:
 `CRON_CHECKIN_ENDPOINT`, else derived from `HEARTBEAT_ENDPOINT`; token
 `HEARTBEAT_TOKEN`.
 
