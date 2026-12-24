@@ -235,6 +235,75 @@ putenv('HEARTBEAT_ENDPOINT=https://ops.example.org/api/internal/heartbeat');
 ok(Metrics::endpoint() === 'https://ops.example.org/api/internal/metrics', 'metrics endpoint derived from heartbeat endpoint');
 clear_env(['HEARTBEAT_ENDPOINT']);
 
+// --- Cron check-ins (kind C) ----------------------------------------------------
+
+use OpsCenter\Runtime\CronCheckin;
+
+putenv('HEARTBEAT_ENDPOINT=https://ops.example.org/api/internal/heartbeat');
+putenv('HEARTBEAT_TOKEN=hb-token');
+clear_env(['CRON_CHECKIN_ENDPOINT']);
+
+ok(CronCheckin::url('nightly-export') === 'https://ops.example.org/api/internal/crons/nightly-export/checkin', 'checkin url derived from heartbeat endpoint');
+ok(CronCheckin::url('a b/c') === 'https://ops.example.org/api/internal/crons/a%20b%2Fc/checkin', 'checkin url encodes the name');
+putenv('CRON_CHECKIN_ENDPOINT=http://10.0.0.5:4000/api/internal/crons/');
+ok(CronCheckin::url('job') === 'http://10.0.0.5:4000/api/internal/crons/job/checkin', 'CRON_CHECKIN_ENDPOINT overrides');
+clear_env(['CRON_CHECKIN_ENDPOINT']);
+
+$calls = [];
+$rec = new CallableTransport(function (string $url, array $headers, string $body) use (&$calls) {
+    $calls[] = [$url, $headers, json_decode($body, true)];
+    return [202, '{}'];
+});
+$c = new CronCheckin($rec);
+ok($c->ping('job', 'fail', 12, 'TimeoutError') === true, 'ping returns true on 2xx');
+ok($calls[0][1]['Authorization'] === 'Bearer hb-token', 'ping sends the heartbeat bearer');
+ok($calls[0][2] === ['status' => 'fail', 'duration_ms' => 12, 'error' => 'TimeoutError'], 'ping body: status, duration, error class');
+$calls = [];
+$c->ping('job', 'fail', null, 'user jane@example.org broke it');
+ok($calls[0][2] === ['status' => 'fail'], 'ping drops an error that is not a class name');
+$calls = [];
+ok($c->ping('job', 'done') === false && $calls === [], 'ping refuses an unknown status');
+
+$boom = new CronCheckin(new CallableTransport(fn () => throw new \RuntimeException('down')));
+ok($boom->ping('job', 'start') === false, 'ping never throws on a transport error');
+ok((new CronCheckin(new CallableTransport(fn () => [403, ''])))->ping('job', 'start') === false, 'ping is false on non-2xx');
+
+$calls = [];
+ok($c->wrap('job', fn () => 'done') === 'done', 'wrap returns the job result');
+ok(array_map(fn ($x) => $x[2]['status'], $calls) === ['start', 'success'] && is_int($calls[1][2]['duration_ms']), 'wrap: start then success with duration');
+
+final class ExportFailed extends \RuntimeException {}
+$calls = [];
+$thrown = null;
+try {
+    $c->wrap('job', fn () => throw new ExportFailed('row 17: Jane Doe'));
+} catch (ExportFailed $e) {
+    $thrown = $e;
+}
+$last = end($calls)[2];
+ok($thrown !== null && $last['status'] === 'fail' && $last['error'] === 'ExportFailed', 'wrap: fail with the class, job exception rethrown');
+ok(!str_contains(json_encode($calls), 'Jane'), 'wrap never sends the exception message');
+ok((new CronCheckin(new CallableTransport(fn () => throw new \RuntimeException('down'))))->wrap('job', fn () => 7) === 7, 'a check-in outage never fails the job');
+
+// Laravel scheduler: before / onSuccess / onFailure hooks on the event.
+$event = new class {
+    public array $hooks = [];
+    public function before(callable $f): static { $this->hooks['before'] = $f; return $this; }
+    public function onSuccess(callable $f): static { $this->hooks['success'] = $f; return $this; }
+    public function onFailure(callable $f): static { $this->hooks['failure'] = $f; return $this; }
+};
+$calls = [];
+ok($c->hooks($event, 'nightly-export') === $event, 'hooks returns the event for chaining');
+($event->hooks['before'])();
+($event->hooks['success'])();
+($event->hooks['failure'])();
+ok(array_map(fn ($x) => $x[2]['status'], $calls) === ['start', 'success', 'fail'], 'hooks: before=start, onSuccess=success, onFailure=fail');
+
+clear_env(['HEARTBEAT_TOKEN']);
+$calls = [];
+ok($c->ping('job', 'success') === false && $calls === [], 'ping is a no-op without a token');
+clear_env(['HEARTBEAT_ENDPOINT']);
+
 // --- Health -------------------------------------------------------------------
 
 [$code, $body] = Health::handle();
