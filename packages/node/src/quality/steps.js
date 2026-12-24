@@ -1,8 +1,8 @@
 // Step constructors. A step is {name, audit?, run(ctx) -> {status, output},
 // fix?(ctx)}; status is 'ok' | 'warning' | 'error' | 'skip'. ctx = {cwd, env}.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { run, trackedFiles } from './shell.js';
 import { isKnown, load as loadAllowlist } from './allowlist.js';
 
@@ -38,8 +38,16 @@ export function commandIf(path, name, argv, opts = {}) {
 }
 
 // --- secret_scan: gitleaks over the tracked tree as it is on disk ----------
+//
+// The tree scan (`gitleaks dir` over a copy of the tracked files) is the
+// default, the same as the Elixir step; it can't be fooled by a worktree
+// whose git dir is elsewhere. `history: true` also scans every commit
+// (`gitleaks git`), so a key that was committed and later deleted still
+// fails; a history scan that reports 0 commits is a failure, never a pass.
+// .gitleaksignore applies to both (fingerprints: path:rule:line for the
+// tree, commit:path:rule:line for history).
 
-export function secretScan() {
+export function secretScan({ history = false } = {}) {
   return {
     name: 'secret_scan',
     async run({ cwd, env }) {
@@ -49,7 +57,10 @@ export function secretScan() {
       if (!existsSync(config)) return error('FAIL: no .gitleaks.toml — a scan with bare defaults reads like a clean one. Add the config.');
       const files = await trackedFiles(cwd);
       if (!files || files.length === 0) return error('FAIL: git ls-files listed nothing — not a git checkout?');
+      const ignore = join(cwd, '.gitleaksignore');
+      const common = ['--config', config, ...(existsSync(ignore) ? ['--gitleaks-ignore-path', ignore] : []), '--redact', '--verbose', '--no-banner', '--no-color'];
       const scratch = mkdtempSync(join(tmpdir(), 'secret-scan-'));
+      let tree;
       try {
         for (const rel of files) {
           const src = join(cwd, rel);
@@ -57,15 +68,16 @@ export function secretScan() {
           mkdirSync(dirname(join(scratch, rel)), { recursive: true });
           cpSync(src, join(scratch, rel));
         }
-        const ignore = join(cwd, '.gitleaksignore');
-        const args = ['gitleaks', 'dir', '.', '--config', config];
-        if (existsSync(ignore)) args.push('--gitleaks-ignore-path', ignore);
-        args.push('--redact', '--verbose', '--no-banner', '--no-color');
-        const { code, output } = await run(args, { cwd: scratch, env });
-        return code === 0 ? ok(output || 'OK: no leaks found') : error(output);
+        tree = await run(['gitleaks', 'dir', '.', ...common], { cwd: scratch, env });
       } finally {
         rmSync(scratch, { recursive: true, force: true });
       }
+      if (!history) return tree.code === 0 ? ok(tree.output || 'OK: no leaks found') : error(tree.output);
+      const hist = await run(['gitleaks', 'git', '.', ...common], { cwd, env });
+      const out = `== tree ==\n${tree.output}\n== history ==\n${hist.output}`;
+      if (tree.code !== 0 || hist.code !== 0) return error(out);
+      if (/\b0 commits scanned/.test(hist.output)) return error(`FAIL: the history scan saw 0 commits (a worktree whose git dir isn't reachable?)\n${out}`);
+      return ok(out);
     },
   };
 }
@@ -195,36 +207,195 @@ export function sequence(name, argvs, { when, audit } = {}) {
 }
 
 /**
+ * "1234 tests, 1 failures (2 errors, 5 skipped)": the harness reads test
+ * counts with ExUnit's summary pattern (OpsCenterAgent.ExUnitSummary), so the
+ * test step's summary is always this line. Failures include errors. Uses the
+ * first suite's totals; without them, counts the cases.
+ */
+export function junitSummary(xml) {
+  const suite = /<testsuite\b([^>]*)>/.exec(xml);
+  const attr = (name) => {
+    const m = suite && new RegExp(`\\b${name}="(\\d+)"`).exec(suite[1]);
+    return m ? Number(m[1]) : null;
+  };
+  let tests = attr('tests');
+  let failures = attr('failures');
+  let errors = attr('errors') ?? 0;
+  const skipped = attr('skipped') ?? 0;
+  const warnings = attr('warnings') ?? 0;
+  if (tests === null) {
+    const cases = [...xml.matchAll(/<testcase\b[^>]*?(\/>|>([\s\S]*?)<\/testcase>)/g)];
+    tests = cases.length;
+    failures = cases.filter((c) => c[2] && /<(failure|error)\b/.test(c[2])).length;
+    errors = 0;
+  }
+  const extra = [errors && `${errors} errors`, skipped && `${skipped} skipped`, warnings && `${warnings} warnings`].filter(Boolean);
+  return `${tests} tests, ${(failures ?? 0) + errors} failures${extra.length ? ` (${extra.join(', ')})` : ''}`;
+}
+
+const valueOf = (v, ctx) => (typeof v === 'function' ? v(ctx) : v);
+
+/**
  * Run a test command that writes JUnit XML, and apply the allowlist ratchet to
  * failing test FILES: `test:<path>` entries are known red files, anything else
  * red fails the gate. A suite that produced no report is an error, never a pass.
+ *
+ * `argv`, `reportPath` and `env` may be functions of ctx (ctx.logDir keeps the
+ * JUnit file out of the checkout). `prepare(ctx)` runs first and may return
+ * {made: [paths relative to cwd], log}: those files are removed after the run,
+ * pass or fail. The result's `summary` is the ExUnit-style count line.
  */
-export function junitTests({ name = 'test', argv, reportPath, fileAttr = 'file', env = {} }) {
+export function junitTests({ name = 'test', argv, reportPath, fileAttr = 'file', env = {}, prepare } = {}) {
+  const testEnv = () => valueOf(env, {});
+  const argvFor = (ctx) => valueOf(argv, ctx);
   return {
     name,
     audit: 'strict',
+    testEnv,
+    argvFor,
     async run(ctx) {
-      const report = join(ctx.cwd, reportPath);
+      const report = resolve(ctx.cwd, valueOf(reportPath, ctx));
+      const args = argvFor(ctx);
+      const runEnv = { ...ctx.env, ...testEnv() };
       rmSync(report, { force: true });
-      const { code, output } = await run(argv, { cwd: ctx.cwd, env: { ...ctx.env, ...env } });
-      if (!existsSync(report)) return error(`FAIL: ${argv.join(' ')} exited ${code} and wrote no ${reportPath}\n${output}`);
-      const xml = readFileSync(report, 'utf8');
-      const failed = new Set();
-      for (const m of xml.matchAll(/<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g)) {
-        if (!m[3] || !/<(failure|error)\b/.test(m[3])) continue;
-        const attr = new RegExp(`\\b${fileAttr}="([^"]+)"`).exec(m[1]);
-        // Pest writes file="path::test name"; the ratchet works on files.
-        const file = attr ? attr[1].split('::')[0].replace(ctx.cwd.replace(/\/?$/, '/'), '') : '(unknown file)';
-        failed.add(file);
+      let made = [];
+      let preLog = '';
+      try {
+        if (prepare) {
+          const p = (await prepare({ ...ctx, env: runEnv })) || {};
+          made = p.made || [];
+          preLog = p.log ? `${p.log}\n` : '';
+          if (p.error) return error(`FAIL: test preparation failed\n${preLog}`);
+        }
+        const { code, output } = await run(args, { cwd: ctx.cwd, env: runEnv });
+        const out = preLog + output;
+        if (!existsSync(report)) return error(`FAIL: ${args.join(' ')} exited ${code} and wrote no ${report}\n${out}`);
+        const xml = readFileSync(report, 'utf8');
+        const failed = new Set();
+        for (const m of xml.matchAll(/<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g)) {
+          if (!m[3] || !/<(failure|error)\b/.test(m[3])) continue;
+          const attr = new RegExp(`\\b${fileAttr}="([^"]+)"`).exec(m[1]);
+          // Pest writes file="path::test name"; the ratchet works on files.
+          const file = attr ? attr[1].split('::')[0].replace(ctx.cwd.replace(/\/?$/, '/'), '') : '(unknown file)';
+          failed.add(file);
+        }
+        const total = (xml.match(/<testcase\b/g) || []).length;
+        if (total === 0) return error(`FAIL: ${report} lists no test cases\n${out}`);
+        const summary = junitSummary(xml);
+        const known = loadAllowlist(ctx.cwd);
+        const fresh = [...failed].filter((f) => !isKnown(known, name, f));
+        const knownRed = failed.size - fresh.length;
+        if (fresh.length) {
+          return { status: 'error', summary, output: `${summary}\nFAIL: ${fresh.length} test file(s) newly red (of ${failed.size} red, ${total} cases):\n${fresh.join('\n')}\n\n${out.split('\n').slice(-60).join('\n')}` };
+        }
+        if (code !== 0 && failed.size === 0) return { status: 'error', summary, output: `${summary}\nFAIL: ${args.join(' ')} exited ${code} with no failing case in the report\n${out}` };
+        return { status: 'ok', summary, output: `${summary}\nOK: ${total} cases; ${knownRed ? `${knownRed} known-red file(s) allowlisted` : 'all green'}\n${out}` };
+      } finally {
+        for (const rel of made) rmSync(join(ctx.cwd, rel), { force: true });
       }
-      const total = (xml.match(/<testcase\b/g) || []).length;
-      if (total === 0) return error(`FAIL: ${reportPath} lists no test cases\n${output}`);
-      const known = loadAllowlist(ctx.cwd);
-      const fresh = [...failed].filter((f) => !isKnown(known, name, f));
-      const knownRed = failed.size - fresh.length;
-      if (fresh.length) return error(`FAIL: ${fresh.length} test file(s) newly red (of ${failed.size} red, ${total} cases):\n${fresh.join('\n')}\n\n${output.split('\n').slice(-60).join('\n')}`);
-      if (code !== 0 && failed.size === 0) return error(`FAIL: ${argv.join(' ')} exited ${code} with no failing case in the report\n${output}`);
-      return ok(`OK: ${total} cases; ${knownRed ? `${knownRed} known-red file(s) allowlisted` : 'all green'}`);
+    },
+  };
+}
+
+// --- shell_syntax: sh -n / bash -n on the repo's scripts, by shebang ---------
+
+export function shellSyntax({ globs = ['bin/*', 'scripts/*.sh'] } = {}) {
+  const matchers = globs.map((g) => new RegExp('^' + g.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*') + '$'));
+  return {
+    name: 'shell_syntax',
+    async run({ cwd, env }) {
+      // The files on disk, tracked or not: a new script is checked before its first commit.
+      const dirs = [...new Set(globs.map((g) => dirname(g)))];
+      const files = dirs
+        .flatMap((d) => {
+          try {
+            return readdirSync(join(cwd, d)).map((f) => `${d}/${f}`);
+          } catch {
+            return [];
+          }
+        })
+        .filter((f) => matchers.some((m) => m.test(f)) && statSync(join(cwd, f)).isFile())
+        .sort();
+      const lines = [];
+      let bad = 0;
+      let n = 0;
+      for (const rel of files) {
+        let first;
+        try {
+          first = readFileSync(join(cwd, rel), 'utf8').split('\n', 1)[0];
+        } catch {
+          continue;
+        }
+        const shell = /^#!.*\bbash\b/.test(first) ? 'bash' : /^#!.*\bsh\b/.test(first) ? 'sh' : null;
+        if (!shell) continue;
+        n++;
+        const r = await run([shell, '-n', rel], { cwd, env });
+        if (r.code === 0) lines.push(`ok  ${shell} -n ${rel}`);
+        else {
+          bad++;
+          lines.push(`BAD ${shell} -n ${rel}\n${r.output.trim()}`);
+        }
+      }
+      lines.push(`${n} shell scripts checked`);
+      return bad ? error(`FAIL: ${bad} script(s) don't parse\n${lines.join('\n')}`) : ok(lines.join('\n'));
+    },
+  };
+}
+
+// --- deps_audit for PHP: composer audit against a baseline -------------------
+
+/**
+ * `composer audit` with a baseline file (one advisory id per line, `#`
+ * comments): no advisories is ok, only known ones a warning, anything new an
+ * error. With `npm: true` and a package-lock.json, `npm audit --omit=dev
+ * --audit-level=high` joins in (production dependencies only).
+ */
+export function composerAudit({ baseline = 'config/quality_audit_baseline.txt', noDev = false, npm = false, cmd = run } = {}) {
+  return {
+    name: 'deps_audit',
+    async run({ cwd, env }) {
+      const argv = ['composer', 'audit', '--locked', '--format=json', '--no-interaction', ...(noDev ? ['--no-dev'] : [])];
+      const r = await cmd(argv, { cwd, env });
+      let json;
+      try {
+        json = JSON.parse(r.output.slice(r.output.indexOf('{')));
+      } catch {
+        return error(`FAIL: composer audit gave no JSON (exit ${r.code})\n${r.output}`);
+      }
+      const file = join(cwd, baseline);
+      const known = new Set(
+        existsSync(file)
+          ? readFileSync(file, 'utf8')
+              .split(/\r?\n/)
+              .map((l) => l.replace(/#.*/, '').trim())
+              .filter(Boolean)
+          : []
+      );
+      const fresh = [];
+      let old = 0;
+      for (const [pkg, list] of Object.entries(json.advisories || {})) {
+        for (const a of Array.isArray(list) ? list : Object.values(list)) {
+          const id = a.advisoryId || '?';
+          if (known.has(id)) old++;
+          else fresh.push(`${pkg} ${a.severity || 'unknown'} ${id} ${a.title || ''}`.trim());
+        }
+      }
+      let summary = `composer: ${fresh.length} new advisories, ${old} known (in ${baseline})`;
+      const lines = [summary, ...fresh.map((l) => `  NEW ${l}`)];
+      let status = fresh.length ? 'error' : old ? 'warning' : 'ok';
+      if (npm && existsSync(join(cwd, 'package-lock.json'))) {
+        const n = await cmd(['npm', 'audit', '--omit=dev', '--audit-level=high', '--json'], { cwd, env });
+        if (n.code === 0) lines.push('npm: no high or critical advisories in production dependencies');
+        else if (n.code === 127) {
+          lines.push('npm: not installed, production audit not run');
+          if (status === 'ok') status = 'warning';
+        } else {
+          lines.push('npm: high/critical advisories in production dependencies');
+          status = 'error';
+        }
+        summary = lines.filter((l) => !l.startsWith('  NEW')).join('\n');
+      }
+      return { status, summary, output: lines.join('\n') };
     },
   };
 }

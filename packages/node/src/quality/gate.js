@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { join } from 'node:path';
 import { audit, ROW } from './auditor.js';
 import { defaultLogDir } from './logdir.js';
+import { path as reportPath } from './report.js';
 
 const MARK = { ok: '✓', warning: '⚠', error: '✗', skip: '↷' };
 
@@ -51,13 +52,25 @@ export function toolchainMismatch(cwd, actual) {
   return out;
 }
 
+/** The config cut down to the named steps (a profile), phases and blocking kept. */
+export function subset(config, names) {
+  const want = new Set(names);
+  return { ...config, phases: config.phases.map((p) => ({ ...p, steps: p.steps.filter((s) => want.has(s.name)) })).filter((p) => p.steps.length) };
+}
+
 export function planned(config) {
   return config.phases.flatMap((p) => p.steps);
 }
 
-export async function runGate(config, { cwd = process.cwd(), env = process.env, logDir = defaultLogDir(cwd), toolchain = {} } = {}) {
+/**
+ * Run every phase. `ownReport`: this run owns gate-report.json (a full gate),
+ * so the previous one is removed before any step runs — a crash must never
+ * leave an old verdict for the harness to read as this run's.
+ */
+export async function runGate(config, { cwd = process.cwd(), env = process.env, logDir = defaultLogDir(cwd, env), toolchain = {}, ownReport = false } = {}) {
   const results = {};
-  const ctx = { cwd, env };
+  const ctx = { cwd, env, logDir };
+  if (ownReport) rmSync(reportPath(logDir), { force: true });
   const mismatch = toolchainMismatch(cwd, toolchain);
   if (mismatch.length) {
     return { status: 'failed', results: { toolchain: { status: 'error', output: `FAIL: ${mismatch.join('; ')}`, durationMs: 0 } }, logDir, findings: [], toolchainError: true };
@@ -89,20 +102,20 @@ export async function runGate(config, { cwd = process.cwd(), env = process.env, 
 }
 
 /** Run fixable steps sequentially (two concurrent rewriters are a race). */
-export async function runFix(config, { cwd = process.cwd(), env = process.env } = {}) {
+export async function runFix(config, { cwd = process.cwd(), env = process.env, logDir = defaultLogDir(cwd, env) } = {}) {
   const out = [];
   for (const step of planned(config)) {
     if (!step.fix) continue;
-    const r = await step.fix({ cwd, env });
+    const r = await step.fix({ cwd, env, logDir });
     out.push({ name: step.name, code: r.code, output: r.output });
   }
   return out;
 }
 
-export async function runOne(config, name, { cwd = process.cwd(), env = process.env, logDir = defaultLogDir(cwd) } = {}) {
+export async function runOne(config, name, { cwd = process.cwd(), env = process.env, logDir = defaultLogDir(cwd, env) } = {}) {
   const step = planned(config).find((s) => s.name === name);
   if (!step) return null;
-  const r = await runStep(step, { cwd, env });
+  const r = await runStep(step, { cwd, env, logDir });
   if (r.status === 'skip') dropLog(logDir, name);
   else writeLog(logDir, name, r.output);
   return r;

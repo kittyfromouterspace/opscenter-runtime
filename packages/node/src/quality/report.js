@@ -23,7 +23,11 @@ async function isDirty(cwd, cmd) {
   return code === 0 ? output.trim() !== '' : true;
 }
 
+// A step may give its own one-line summary (the test step's ExUnit-style
+// count, which the harness reads on green runs too); otherwise non-ok steps
+// get the first lines of their output.
 function summary(r) {
+  if (typeof r.summary === 'string' && r.summary !== '') return r.summary.slice(0, SUMMARY_BYTES);
   if (!['error', 'warning'].includes(r.status) || typeof r.output !== 'string') return null;
   return r.output.split('\n').filter(Boolean).slice(0, SUMMARY_LINES).join('\n').slice(0, SUMMARY_BYTES);
 }
@@ -39,7 +43,7 @@ export async function build(gateRun, { cwd = process.cwd(), repo, toolchain = {}
     toolchain,
     status: gateRun.status,
     log_dir: logDir,
-    cache: null,
+    cache: {},
     steps: Object.entries(gateRun.results)
       .sort(([a], [b]) => (a < b ? -1 : 1))
       .map(([name, r]) => ({
@@ -70,7 +74,9 @@ export function read(logDir) {
 function description(report) {
   const counts = {};
   for (const s of report.steps) counts[s.status] = (counts[s.status] || 0) + 1;
-  return ['ok', 'warning', 'error', 'skip'].map((s) => `${counts[s] || 0} ${s}`).join(', ').slice(0, 140);
+  const parts = ['ok', 'warning', 'error', 'skip'].map((s) => `${counts[s] || 0} ${s}`).join(', ');
+  const tests = /(\d+)\s+tests?/.exec(report.steps.find((s) => s.name === 'test')?.summary || '');
+  return `gate ${report.status}: ${report.steps.length} steps (${parts})${tests ? `, ${tests[1]} tests` : ''}`.slice(0, 140);
 }
 
 /** {result: 'ok'|'skip'|'error', message} */

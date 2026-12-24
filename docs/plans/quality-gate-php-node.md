@@ -44,9 +44,32 @@ private app repo whose organisation names are expected in it),
   silent strict steps;
 - `.tool-versions` pins (`nodejs`, `php`) are asserted.
 
-Difference: the log-dir hash is sha256-based (the Erlang `phash2` is not
-reproducible outside the VM), so an Elixir and a Node gate on the same
-checkout use different dirs. They never run on the same checkout.
+The log dir must be the one the OpsCenter agent harness computes
+(`OpsCenter.Runtime.QualityGate.default_log_dir/1`: `:erlang.phash2` of the
+absolute path). `phash2` can't be reproduced outside the VM, so the runner
+takes `QUALITY_GATE_LOG_DIR` first, else asks `erl` for the exact hash, else
+falls back to a sha1 dir and warns that the harness won't find the report.
+
+## Learnings folded in from the first Laravel gate in production use
+
+A standalone bash gate written for a Laravel app ran green on a 3,000-test
+suite before this runner was ready. What it learned is now in the runner and
+the laravel preset, so apps keep only a thin `scripts/quality.sh`:
+
+- harness-exact log dir (above), and the `test` summary always carries an
+  ExUnit-style count, because the harness holds merges on a falling count;
+- the test environment never depends on a developer's `.env`: throwaway
+  `APP_KEY`, sqlite in memory, `public/hot` when there is no Vite manifest,
+  throwaway Passport keys; what the run creates it removes;
+- `composer audit` against a baseline file: an app with years of known
+  advisories still sees every new one as an error;
+- `deps` (composer install) runs first and blocks: format and tests need
+  `vendor/`;
+- `shell_syntax` for `bin/*` and `scripts/*.sh`;
+- a history secret scan is opt-in (`secretHistory`); in a linked worktree a
+  scan that saw 0 commits is a failure, not a pass;
+- a gate run deletes the old report before any step, so a crash can't leave
+  a stale verdict; subsets (`precommit`, `prepush`) never write one.
 
 ## Tests
 
