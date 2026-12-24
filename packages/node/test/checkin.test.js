@@ -77,6 +77,25 @@ test('withCheckin: a failing job reports fail with its class and rethrows', asyn
   assert.ok(!t.calls.some((c) => c.body.includes('Jane')));
 });
 
+test('withCheckin: a thrown string, number or null never leaves the process', async () => {
+  for (const thrown of ['mario.rossi', 'user_4711', 4711, null]) {
+    const t = scriptedTransport([{ status: 202, body: '{}' }]);
+    await assert.rejects(withCheckin('job', async () => { throw thrown; }, { env, transport: t }), (e) => e === thrown);
+    const last = JSON.parse(t.calls.at(-1).body);
+    assert.equal(last.status, 'fail');
+    assert.equal('error' in last, false);
+    assert.ok(!t.calls.some((c) => c.body.includes('mario') || c.body.includes('4711')));
+  }
+});
+
+test('withCheckin: a thrown plain object sends its constructor name, never its fields', async () => {
+  const t = scriptedTransport([{ status: 202, body: '{}' }]);
+  await assert.rejects(withCheckin('job', async () => { throw { user: 'mario.rossi' }; }, { env, transport: t }));
+  const last = JSON.parse(t.calls.at(-1).body);
+  assert.equal(last.error, 'Object');
+  assert.ok(!t.calls.some((c) => c.body.includes('mario')));
+});
+
 test('withCheckin: a check-in outage never fails the job', async () => {
   const t = scriptedTransport([new Error('down')]);
   assert.equal(await withCheckin('job', () => 7, { env, transport: t }), 7);

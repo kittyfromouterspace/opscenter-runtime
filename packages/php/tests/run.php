@@ -299,6 +299,27 @@ ok($c->hooks($event, 'nightly-export') === $event, 'hooks returns the event for 
 ($event->hooks['failure'])();
 ok(array_map(fn ($x) => $x[2]['status'], $calls) === ['start', 'success', 'fail'], 'hooks: before=start, onSuccess=success, onFailure=fail');
 
+// Two scheduled events wired to one instance can overlap: each keeps its own start.
+$mk = fn () => new class {
+    public array $hooks = [];
+    public function before(callable $f): static { $this->hooks['before'] = $f; return $this; }
+    public function onSuccess(callable $f): static { $this->hooks['success'] = $f; return $this; }
+    public function onFailure(callable $f): static { $this->hooks['failure'] = $f; return $this; }
+};
+[$slow, $fast] = [$mk(), $mk()];
+$c->hooks($slow, 'slow-export');
+$c->hooks($fast, 'fast-report');
+$calls = [];
+($slow->hooks['before'])();
+usleep(300_000);
+($fast->hooks['before'])();
+usleep(20_000);
+($fast->hooks['success'])();
+($slow->hooks['success'])();
+$done = array_values(array_filter($calls, fn ($x) => $x[2]['status'] === 'success'));
+ok(count($done) === 2 && $done[0][2]['duration_ms'] < 250, 'hooks: the overlapping fast event is timed from its own start');
+ok(count($done) === 2 && $done[1][2]['duration_ms'] >= 300, 'hooks: the slow event keeps its start when another event starts on the same instance');
+
 clear_env(['HEARTBEAT_TOKEN']);
 $calls = [];
 ok($c->ping('job', 'success') === false && $calls === [], 'ping is a no-op without a token');
