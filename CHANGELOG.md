@@ -2,6 +2,40 @@
 
 ## 1.3.0 — unreleased
 
+### Quality gate for PHP and Node repos (new)
+
+* `opscenter-runtime/quality` and the `opscenter-quality` CLI: the quality
+  gate contract (blocking compile, per-step logs, allowlist ratchet,
+  Auditor, `gate-report.json`, `ops-center/quality-gate` attestation) for
+  repos that are not Elixir, with `laravel` and `nextjs` presets.
+* Accepted by the OpsCenter agent harness as is:
+  * the log dir is the harness's (`QUALITY_GATE_LOG_DIR`, else the
+    `:erlang.phash2` dir computed with `erl`; without either, a warned
+    fallback);
+  * the `test` step's summary is always an ExUnit-style line
+    (`N tests, M failures (K skipped)`), green or red;
+  * a full gate removes the old `gate-report.json` before any step runs;
+  * `cache` is `{}`; the commit status description carries the test count.
+* Laravel preset: `deps` (composer install) blocks with `compile`;
+  `composer validate --strict`; Pint is an error by default
+  (`formatWarnOnly`), `QUALITY_FORMAT_BASE` checks a diff; `shell_syntax`;
+  a test environment that needs no `.env` (throwaway `APP_KEY`, sqlite in
+  memory, `public/hot` and Passport keys made and removed around the run);
+  Pest in parallel when paratest is installed; `deps_audit` against an
+  advisory baseline (known = warning, new = error) plus `npm audit` for
+  production dependencies; optional opt-in `frontend_build`.
+* `.tool-versions` drift: a major/minor mismatch fails before any step; a
+  patch-level difference is a `toolchain` warning row and the steps run.
+* The checkout's `.env` never reaches the Laravel suite: an empty marked
+  `.env.testing` for the run, a self-check that it was loaded, a
+  developer's own `.env.testing` refused; `log` broadcasting, `local` disk.
+* The log dir hashes `$PWD` (unresolved) when it is the working directory,
+  as the harness hashes the path as given.
+* `secret_scan({history: true})` also scans git history; 0 commits scanned
+  is a failure.
+* CLI: profiles (`precommit`, `prepush`) that write no report, `help`,
+  `QUALITY_NO_ATTEST=1`.
+
 ### Node (new)
 
 * New package `opscenter-runtime` for Node apps (`packages/node`), with the

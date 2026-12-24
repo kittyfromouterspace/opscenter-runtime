@@ -168,3 +168,125 @@ home builder            # /home/builder in a build image
    (see [repo-manifest.md](repo-manifest.md)), and set up the
    confidentiality denylist (above).
 6. Run `gate` green, then keep it red-to-green via the allowlist ratchet.
+
+## PHP and Node repos
+
+The same contract ships in the Node package as `opscenter-runtime/quality`
+with the `opscenter-quality` CLI:
+
+| command | does |
+|---|---|
+| `gate` | every step; writes `gate-report.json`; attests unless `QUALITY_NO_ATTEST=1` |
+| `<profile>` | a named subset from the config's `profiles` (the laravel preset has `precommit` and `prepush`); writes no report |
+| `<step>` | one step |
+| `fix` | the fixable steps, one after the other |
+| `attest` | posts the last report as `ops-center/quality-gate` |
+| `list`, `help` | |
+
+A repo describes its steps in `quality.config.mjs`, usually from a preset.
+The default export is a config, or a function `({presets, steps}) => config`,
+which works without importing the package by name:
+
+```js
+// quality.config.mjs — a Laravel app
+export default ({ presets }) =>
+  presets.laravel({
+    repo: 'example_app',
+    debugRoots: ['app', 'routes', 'config', 'resources'],
+    auditBaseline: 'scripts/quality/composer-audit-baseline.txt',
+    testEnv: { CASHIER_CURRENCY: 'eur' },
+    assets: [['npm', 'ci', '--no-audit', '--no-fund'], ['npm', 'run', 'build']],
+    assetsOptIn: 'QUALITY_FULL',
+  });
+```
+
+```js
+// quality.config.mjs — a Next.js app with its own baseline-gated typecheck
+import { nextjs } from 'opscenter-runtime/quality/presets/nextjs';
+export default nextjs({
+  repo: 'example_app',
+  compile: [['npm', 'run', 'db:generate'], ['bash', 'scripts/ci/typecheck-gate.sh']],
+});
+```
+
+`scripts/quality.sh` stays: the OpsCenter agent harness looks for it and runs
+`bash scripts/quality.sh gate` in the checkout. It is a thin wrapper that
+calls the CLI with the app's config (`exec node <runtime>/bin/opscenter-quality.js "$@"`).
+
+### What the harness reads
+
+- **Log dir.** The harness looks for `gate-report.json` in
+  `OpsCenter.Runtime.QualityGate.default_log_dir/1`:
+  `<System.tmp_dir!>/quality-gate/<basename>-<hash>`, hash =
+  `:erlang.phash2(abs_path, 0x100000000)` as 8 lowercase hex digits. The
+  runner uses `QUALITY_GATE_LOG_DIR` when set; otherwise it asks `erl` for
+  the exact hash. Without `erl` it falls back to a sha1 dir and warns that
+  the harness won't find the report there. The harness hashes the
+  checkout path as given, while Node resolves symlinks, so the runner
+  hashes `$PWD` (unresolved) when it is the same directory as the working
+  directory. The tmp root follows
+  `System.tmp_dir!/0`: the first writable dir of `TMPDIR`, `TEMP`, `TMP`,
+  `/tmp`.
+- **Test count.** The `test` step's summary is always an ExUnit-style line
+  built from the JUnit report, green or red:
+  `3041 tests, 0 failures (17 skipped)`. Failures include errors. The
+  harness reads it with ExUnit's summary pattern and holds a merge when
+  the count drops. The commit status description carries it too. A green
+  gate can report `N tests, M failures` with M > 0: those failures are all
+  in test files the allowlist ratchet lists as known red.
+- **No stale verdict.** `gate` removes the old `gate-report.json` before
+  any step runs. A single step or a profile never writes one.
+- **Statuses** are `ok`, `warning`, `skip` and `error` (the overall status
+  is `ok` or `failed`); `cache` is `{}`.
+- **Toolchain pins.** `.tool-versions` pins (`nodejs`, `php`, …) are
+  compared with the running toolchain before any step. A different major
+  or minor version fails the gate at once, with only a `toolchain` row. A
+  patch-level difference is a `warning` row named `toolchain` whose summary
+  names the pin and the version found, and every step still runs. A pin
+  with fewer parts is a prefix (`8.4` takes any 8.4.x); non-numeric pins
+  compare exactly.
+
+### The laravel preset
+
+| phase | steps |
+|---|---|
+| compile (blocking) | `deps` (composer install, skipped when `vendor/` is newer than the lock), `compile` (`php -l` over tracked PHP + `composer validate --strict`), optional `frontend_build` |
+| dev_checks | `format` (Pint `--test`; an error unless `formatWarnOnly`; `QUALITY_FORMAT_BASE=<ref>` checks a diff), `lockfile`, `shell_syntax`, `no_debug_output`, `secret_scan`, `confidentiality`, `fleet_conformance`, `license_check` |
+| test | `test`: Pest with JUnit in the log dir |
+| security | `deps_audit` (composer audit against `auditBaseline`; npm production audit when there is a `package-lock.json`), `static_analysis` when `phpstan.neon` exists |
+
+The test environment needs no `.env`. It sets `APP_ENV=testing`, a
+throwaway `APP_KEY` (new on every run, never a real key), sqlite in memory,
+array cache, session and mail, the sync queue, `log` broadcasting and the
+`local` disk; `testEnv` adds the app's own keys over these
+(`isolatedTestEnv: false` turns them off for a suite that needs a real
+database).
+
+A checkout's `.env` never reaches the suite either; on a laptop it may hold
+real keys. With `APP_ENV` set in the real environment, Laravel loads
+`.env.<APP_ENV>` instead of `.env` when that file exists, so the step writes
+an empty, marked `.env.testing` for the run and deletes it afterwards: every
+other value is a `config/*.php` default, as on a fresh checkout. Before Pest
+runs, a self-check boots the app and fails the step unless it loaded that
+file (and each `expectConfig` key holds its value, e.g.
+`{'app.domain': 'localhost'}`). A `.env.testing` you wrote yourself is never
+touched: the step fails and asks you to move it aside. A marked leftover
+from a killed run is reused. The preset also clears a cached config. Without a Vite manifest it writes `public/hot`; with Passport
+installed and no keys it generates a throwaway pair. Whatever it creates is
+removed after the run, pass or fail. Pest runs in parallel when paratest is
+installed (`QUALITY_TEST_SERIAL=1` turns that off,
+`QUALITY_TEST_PROCESSES=N` sizes it).
+
+`deps_audit` reads a baseline file: one advisory id per line, `#` comments.
+No advisories is `ok`; only known ones is a `warning`; any new one is an
+`error` that names the package, severity and id. Add an id to the baseline
+only with a reason in the comment.
+
+`secret_scan` scans the tracked tree, like the Elixir step.
+`secretHistory: true` also scans every commit, so a key that was committed
+and later deleted still fails. A history scan that saw 0 commits (a linked
+worktree whose git dir isn't reachable) is a failure. Fingerprints in
+`.gitleaksignore` are `path:rule:line` for the tree and
+`commit:path:rule:line` for history.
+
+The presets and the design are in [plans/quality-gate-php-node.md](plans/quality-gate-php-node.md).

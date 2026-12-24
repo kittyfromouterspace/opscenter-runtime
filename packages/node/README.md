@@ -101,3 +101,9 @@ message. A thrown string, number or `null` sends no class at all. A check-in nev
 ```sh
 npm test   # node --test test/
 ```
+
+## Quality gate
+
+`opscenter-quality` runs the OpsCenter quality gate for PHP and Node repos —
+same steps, logs, report and commit status as the Elixir gate. See
+`docs/quality-gate.md` in the repository root.
