@@ -67,3 +67,11 @@ export function syslogHost(o?: { env?: Env; routeTable?: string }): string;
 export function syslogPort(env?: Env): number;
 export function syslogAppName(env?: Env): string;
 export const fetchTransport: Transport;
+
+export type CronCheckinStatus = 'start' | 'success' | 'fail';
+export interface CronCheckinOptions { durationMs?: number; error?: unknown; env?: Env; transport?: Transport }
+/** Report one run of an app-scheduled job (OpsCenter cron kind C). Never throws. */
+export function cronCheckin(name: string, status: CronCheckinStatus, options?: CronCheckinOptions): Promise<boolean>;
+/** Run `job` between start and success/fail check-ins; rethrows the job's error. */
+export function withCronCheckin<T>(name: string, job: () => T | Promise<T>, options?: Omit<CronCheckinOptions, 'durationMs' | 'error'>): Promise<T>;
+export function cronCheckinUrl(name: string, env?: Env): string | null;

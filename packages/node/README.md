@@ -67,6 +67,24 @@ const log = createSyslog();
 log.send('payment captured', 'info');
 ```
 
+## Cron check-ins
+
+For a job the app schedules itself (a queue's repeatable job, `node-cron`),
+declare a check-in cron in OpsCenter (`set_cron kind: "checkin"`) and report
+each run. OpsCenter alerts (`CronCheckinLate`) when a run is late or fails.
+
+```js
+import { withCronCheckin, cronCheckin } from 'opscenter-runtime';
+
+await withCronCheckin('nightly-export', () => exportAll());   // start, then success or fail
+await cronCheckin('nightly-export', 'success', { durationMs: 1200 });
+```
+
+Only the status, a duration and the error's class name are sent, never its
+message. A check-in never throws and never fails the job. Endpoint:
+`CRON_CHECKIN_ENDPOINT`, else derived from `HEARTBEAT_ENDPOINT`; token
+`HEARTBEAT_TOKEN`.
+
 ## Environment
 
 | Variable | Meaning |
