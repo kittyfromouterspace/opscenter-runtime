@@ -57,6 +57,27 @@ Use the https URL: the OpsCenter builder fetches over https only.
    `php artisan opscenter:heartbeat --interval=60` and
    `opscenter:metrics --interval=60` as long-lived processes.
 
+## Cron check-ins
+
+For a job the app schedules itself, declare a check-in cron in OpsCenter
+(`set_cron kind: "checkin"`) and report each run. OpsCenter alerts
+(`CronCheckinLate`) when a run is late or fails. In Laravel's scheduler:
+
+```php
+use OpsCenter\Runtime\CronCheckin;
+
+$checkin = new CronCheckin();
+$checkin->hooks($schedule->command('export:nightly')->dailyAt('03:00'), 'nightly-export');
+
+// anywhere else
+$checkin->wrap('cleanup', fn () => $cleaner->run());   // start, then success or fail
+```
+
+Only the status, a duration and the exception's class name are sent, never
+its message. A check-in never throws and never fails the job. Endpoint:
+`CRON_CHECKIN_ENDPOINT`, else derived from `HEARTBEAT_ENDPOINT`; token
+`HEARTBEAT_TOKEN`.
+
 ## Framework-free
 
 ```php

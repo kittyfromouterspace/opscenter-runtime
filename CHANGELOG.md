@@ -18,7 +18,19 @@
 * Distributed like the PHP package: split to
   `kittyfromouterspace/opscenter-runtime-node`, installed from a signed tag.
 
-Elixir, PHP and Python: version only.
+### Cron check-ins (B-42)
+
+* PHP (`CronCheckin`), Python (`checkin`, `with_checkin`) and Node
+  (`cronCheckin`, `withCronCheckin`) report the runs of jobs an app schedules
+  itself to OpsCenter (cron kind C): `start`, `success`, `fail`, a duration
+  and an error class name. Never an error message or job output.
+* Endpoint derived from `HEARTBEAT_ENDPOINT` (or `CRON_CHECKIN_ENDPOINT`),
+  token `HEARTBEAT_TOKEN`; no new env. A check-in never throws and never
+  fails the job.
+* PHP: `CronCheckin::hooks($event, $name)` wires a Laravel scheduler event's
+  `before`/`onSuccess`/`onFailure`.
+
+Elixir: version only.
 
 ## 1.2.0 — 2026-12-23
 

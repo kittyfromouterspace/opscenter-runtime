@@ -42,6 +42,29 @@ MetricsPusher().push_once()
 
 License: Apache-2.0.
 
+## Cron check-ins
+
+For a job the app schedules itself (APScheduler, Celery beat), declare a
+check-in cron in OpsCenter (`set_cron kind: "checkin"`) and report each run.
+OpsCenter alerts (`CronCheckinLate`) when a run is late or fails.
+
+```python
+from opscenter_runtime import with_checkin, checkin
+
+@with_checkin("nightly-export")      # start, then success or fail
+def nightly_export(): ...
+
+with with_checkin("cleanup"):
+    cleanup()
+
+checkin("nightly-export", "success", duration_ms=1200)
+```
+
+Only the status, a duration and the exception's class name are sent, never
+its message. A check-in never raises and never fails the job. Endpoint:
+`CRON_CHECKIN_ENDPOINT`, else derived from `HEARTBEAT_ENDPOINT`; token
+`HEARTBEAT_TOKEN`.
+
 ## Bootstrap rules (same in Elixir, PHP and Python)
 
 - **Activation:** the boot token (`/run/ops/boot-token`) is the switch. No
