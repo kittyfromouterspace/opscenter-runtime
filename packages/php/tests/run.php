@@ -437,6 +437,24 @@ ok($j->getContent() === '{"a":"<body>"}', 'stage: a JSON response is not');
 $g = new StageFakeResponse('<body>x</body>', ['content-type' => 'text/html', 'content-encoding' => 'gzip']);
 \OpsCenter\Runtime\Stage::rewriteResponse($g);
 ok($g->getContent() === '<body>x</body>', 'stage: an encoded response is not');
+// Like Illuminate\Http\Response: setContent() overwrites the public $original
+// (the View, which tests and view data read), so the rewrite must keep it.
+final class StageFakeLaravelResponse
+{
+    public StageFakeHeaders $headers;
+    public mixed $original;
+    public int $sets = 0;
+    public function __construct(private string $content, object $view) { $this->headers = new StageFakeHeaders(['content-type' => 'text/html']); $this->original = $view; }
+    public function getContent(): string|false { return $this->content; }
+    public function setContent(mixed $c): static { $this->sets++; $this->original = $c; $this->content = (string) $c; return $this; }
+}
+$view = new \stdClass();
+$l = new StageFakeLaravelResponse($html, $view);
+\OpsCenter\Runtime\Stage::rewriteResponse($l);
+ok(str_contains($l->getContent(), 'opscenter-stage-banner') && $l->original === $view, 'stage: a rewritten Laravel response keeps its original view');
+$n = new StageFakeLaravelResponse('no body here', $view);
+\OpsCenter\Runtime\Stage::rewriteResponse($n);
+ok($n->sets === 0 && $n->original === $view, 'stage: an unchanged response is not touched');
 ok(str_contains(\OpsCenter\Runtime\Stage::bufferCallback('<body>x</body>'), 'opscenter-stage-banner'), 'stage: the plain-PHP output buffer injects the banner');
 clear_env($stageVars);
 

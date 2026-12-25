@@ -92,8 +92,20 @@ final class Stage
         }
 
         $content = $response->getContent();
-        if (is_string($content) && $content !== '') {
-            $response->setContent(self::inject($content));
+        if (!is_string($content) || $content === '') {
+            return;
+        }
+        $injected = self::inject($content);
+        if ($injected === $content) {
+            return;
+        }
+        // Laravel's setContent() overwrites the public $original (the View that
+        // view data and tests read); keep it.
+        $keep = property_exists($response, 'original');
+        $original = $keep ? $response->original : null;
+        $response->setContent($injected);
+        if ($keep) {
+            $response->original = $original;
         }
     }
 
