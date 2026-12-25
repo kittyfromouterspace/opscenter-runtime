@@ -127,6 +127,8 @@ test('--syslog with VICTORIALOGS_URL ships stdout and stderr as JSON lines', asy
     OPSCENTER_BOOT_TOKEN_PATH: `${dir}/none`,
     VICTORIALOGS_URL: `http://127.0.0.1:${server.address().port}`,
     HEARTBEAT_PROJECT_SLUG: 'example_app',
+    OPS_CENTER_ENVIRONMENT: 'live',
+    OPS_CENTER_ENV_PAIR: 'example_app',
   });
   server.close();
   assert.equal(r.code, 0, r.err);
@@ -139,6 +141,8 @@ test('--syslog with VICTORIALOGS_URL ships stdout and stderr as JSON lines', asy
   const err = lines.find((l) => l._msg === 'err-line');
   assert.deepEqual([out.service, out.level, out.component, out.source], ['example_app', 'info', 'stdout', 'app']);
   assert.deepEqual([err.service, err.level, err.component], ['example_app', 'error', 'stderr']);
+  // B-64: the environment fields ride every exec'd line.
+  assert.deepEqual([out.environment, out.env_pair, err.environment, err.env_pair], ['live', 'example_app', 'live', 'example_app']);
 });
 
 test('--logs is an alias of --syslog', async () => {

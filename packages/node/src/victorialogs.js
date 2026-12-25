@@ -1,6 +1,7 @@
 // Application logs → JSON lines to the host's VictoriaLogs (`/insert/jsonline`),
 // the contract of the Elixir OpsCenter.Runtime.VictoriaLogsLogger (B-313):
-//   _msg, _time, level, service, host, source "app", component, artifact_hash
+//   _msg, _time, level, service, host, source "app", component, artifact_hash,
+//   environment, env_pair (B-64, when OpsCenter sets them)
 // service is the project slug (HEARTBEAT_PROJECT_SLUG) first, so OpsCenter files
 // the lines under the project; OPSCENTER_APP_NAME names the process (component).
 // Without a usable VICTORIALOGS_URL the logs go out as UDP syslog (syslog.js);
@@ -42,6 +43,17 @@ export function component(env = process.env) {
   return env.OPSCENTER_APP_NAME || 'app';
 }
 
+// B-64: OpsCenter exports OPS_CENTER_ENVIRONMENT (test | live) and, for a
+// linked test/live pair, OPS_CENTER_ENV_PAIR (the live project's slug).
+// Unset or empty means the field is left out.
+export function environment(env = process.env) {
+  return (env.OPS_CENTER_ENVIRONMENT || '').trim() || undefined;
+}
+
+export function envPair(env = process.env) {
+  return (env.OPS_CENTER_ENV_PAIR || '').trim() || undefined;
+}
+
 /** The deploy key: ARTIFACT_HASH cut to 12, else the VM name's `-<12 hex>` suffix. */
 export function artifactHash(env = process.env, hostname = osHostname()) {
   if (env.ARTIFACT_HASH) return env.ARTIFACT_HASH.slice(0, 12);
@@ -71,6 +83,8 @@ export function buildEntry({ message, severity, component: comp, date = new Date
     source: 'app',
     component: comp || component(env),
     artifact_hash: artifactHash(env, hostname),
+    environment: environment(env),
+    env_pair: envPair(env),
   };
   for (const k of Object.keys(entry)) if (entry[k] === undefined || entry[k] === '') delete entry[k];
   return entry;

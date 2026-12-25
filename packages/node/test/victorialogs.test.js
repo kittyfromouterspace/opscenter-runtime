@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ingestUrl, service, component, artifactHash, level, buildEntry, createShipper, createLogger, idleBeatMs,
+  environment, envPair,
 } from '../src/victorialogs.js';
 import { scriptedTransport } from './helpers.js';
 
@@ -60,6 +61,35 @@ test('an entry carries the B-313 fields and drops empty ones', () => {
   assert.equal('artifact_hash' in bare, false);
 });
 
+// B-64: core exports OPS_CENTER_ENVIRONMENT (test | live) and, for a linked
+// test/live pair, OPS_CENTER_ENV_PAIR (the live project's slug).
+test('environment and pair come from the variables core sets; empty means unset', () => {
+  assert.equal(environment({ OPS_CENTER_ENVIRONMENT: 'test' }), 'test');
+  assert.equal(environment({ OPS_CENTER_ENVIRONMENT: ' live ' }), 'live');
+  assert.equal(environment({ OPS_CENTER_ENVIRONMENT: '' }), undefined);
+  assert.equal(environment({}), undefined);
+  assert.equal(envPair({ OPS_CENTER_ENV_PAIR: 'example_app' }), 'example_app');
+  assert.equal(envPair({ OPS_CENTER_ENV_PAIR: '' }), undefined);
+  assert.equal(envPair({}), undefined);
+});
+
+test('an entry carries environment and env_pair when set, and leaves them out otherwise', () => {
+  const paired = buildEntry({
+    message: 'x', env: { HEARTBEAT_PROJECT_SLUG: 'example_app_test', OPS_CENTER_ENVIRONMENT: 'test', OPS_CENTER_ENV_PAIR: 'example_app' },
+    hostname: 'laptop',
+  });
+  assert.equal(paired.environment, 'test');
+  assert.equal(paired.env_pair, 'example_app');
+
+  const lone = buildEntry({ message: 'x', env: { OPS_CENTER_ENVIRONMENT: 'live' }, hostname: 'laptop' });
+  assert.equal(lone.environment, 'live');
+  assert.equal('env_pair' in lone, false);
+
+  const unset = buildEntry({ message: 'x', env: { OPS_CENTER_ENV_PAIR: '' }, hostname: 'laptop' });
+  assert.equal('environment' in unset, false);
+  assert.equal('env_pair' in unset, false);
+});
+
 const ok = { status: 204, body: '' };
 const env = { VICTORIALOGS_URL: 'http://127.0.0.1:9', HEARTBEAT_PROJECT_SLUG: 'example_app' };
 
@@ -79,6 +109,24 @@ test('lines are batched into one newline-joined POST on flush', async () => {
     ['two', 'error', 'stderr', 'example_app'],
   ]);
   await s.close();
+});
+
+test('shipped lines and the idle line carry the environment fields (B-64)', async () => {
+  const envEnv = { ...env, OPS_CENTER_ENVIRONMENT: 'test', OPS_CENTER_ENV_PAIR: 'example_app' };
+  const transport = scriptedTransport([ok]);
+  const s = createShipper({ env: envEnv, transport, hostname: 'h', flushMs: 60_000, idleBeatMs: 0 });
+  s.send('one', 'error');
+  await s.flush();
+  const line = JSON.parse(transport.calls[0].body);
+  assert.deepEqual([line.environment, line.env_pair], ['test', 'example_app']);
+  await s.close();
+
+  const beats = scriptedTransport([ok]);
+  const b = createShipper({ env: envEnv, transport: beats, hostname: 'h', flushMs: 10, idleBeatMs: 30 });
+  await new Promise((r) => setTimeout(r, 120));
+  await b.close();
+  const beat = JSON.parse(beats.calls[0].body.split('\n')[0]);
+  assert.deepEqual([beat.component, beat.environment, beat.env_pair], ['log_shipper', 'test', 'example_app']);
 });
 
 test('a full batch is sent without waiting for the timer', async () => {

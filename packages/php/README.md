@@ -53,7 +53,10 @@ Use the https URL: the OpsCenter builder fetches over https only.
      `level`, `service` (`HEARTBEAT_PROJECT_SLUG`, else
      `OPSCENTER_APP_NAME`), `host` (the VM hostname), `source: app`,
      `component` (`OPSCENTER_APP_NAME`, else `app`), `artifact_hash`
-     (`ARTIFACT_HASH`, else the hostname's `-<12 hex>`). One POST per
+     (`ARTIFACT_HASH`, else the hostname's `-<12 hex>`), and when OpsCenter
+     sets them `environment` (`OPS_CENTER_ENVIRONMENT`: `test` / `live`)
+     and `env_pair` (`OPS_CENTER_ENV_PAIR`: the live project's slug of a
+     test/live pair) (B-64). One POST per
      record (1 s connect, 2 s total); a failed POST sends the record as UDP
      syslog instead. Plain http goes only to loopback and private IPs
      (`UrlPolicy`);

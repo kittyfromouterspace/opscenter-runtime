@@ -55,6 +55,45 @@ defmodule OpsCenter.Runtime.VictoriaLogsLoggerTest do
     end
   end
 
+  describe "build_entry/1 environment fields (B-64)" do
+    setup do
+      on_exit(fn ->
+        System.delete_env("OPS_CENTER_ENVIRONMENT")
+        System.delete_env("OPS_CENTER_ENV_PAIR")
+      end)
+    end
+
+    test "carries environment and env_pair when core sets them" do
+      System.put_env("OPS_CENTER_ENVIRONMENT", "test")
+      System.put_env("OPS_CENTER_ENV_PAIR", "example_app")
+
+      entry = VictoriaLogsLogger.build_entry(event(:error, "boom"))
+
+      assert entry["environment"] == "test"
+      assert entry["env_pair"] == "example_app"
+    end
+
+    test "a live project without a pair carries only environment" do
+      System.put_env("OPS_CENTER_ENVIRONMENT", "live")
+      System.delete_env("OPS_CENTER_ENV_PAIR")
+
+      entry = VictoriaLogsLogger.build_entry(event(:info, "x"))
+
+      assert entry["environment"] == "live"
+      refute Map.has_key?(entry, "env_pair")
+    end
+
+    test "unset or empty variables leave both keys out" do
+      System.delete_env("OPS_CENTER_ENVIRONMENT")
+      System.put_env("OPS_CENTER_ENV_PAIR", "")
+
+      entry = VictoriaLogsLogger.build_entry(event(:info, "x"))
+
+      refute Map.has_key?(entry, "environment")
+      refute Map.has_key?(entry, "env_pair")
+    end
+  end
+
   describe "Shipper idle liveness line (2026-10-08)" do
     test "due only after idle_beat_ms with nothing shipped, and never without a target" do
       state = %{url: "http://h:9428/insert/jsonline", last_shipped: 0}

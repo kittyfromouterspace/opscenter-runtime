@@ -17,6 +17,9 @@ namespace OpsCenter\Runtime;
  *   component  OPSCENTER_APP_NAME, else "app"
  *   host       the VM hostname (its name, `<slug>-<12 hex>`)
  *   artifact   ARTIFACT_HASH cut to 12, else the hostname's `-<12 hex>`
+ *   environment / env_pair  OPS_CENTER_ENVIRONMENT (test | live) and
+ *              OPS_CENTER_ENV_PAIR (the live project's slug of a linked
+ *              test/live pair), set by OpsCenter (B-64); left out when unset
  *
  * Without a usable VICTORIALOGS_URL the `opscenter` channel stays on UDP
  * syslog (Syslog), which is also the fallback for a failed POST.
@@ -67,6 +70,18 @@ final class VictoriaLogs
         return ($hostname !== null && preg_match('/-([0-9a-f]{12})$/', $hostname, $m) === 1) ? $m[1] : null;
     }
 
+    /** B-64: `test` or `live`, or null when OpsCenter does not set it. */
+    public static function environment(): ?string
+    {
+        return self::trimmed('OPS_CENTER_ENVIRONMENT');
+    }
+
+    /** B-64: the live project's slug of a linked test/live pair, or null. */
+    public static function envPair(): ?string
+    {
+        return self::trimmed('OPS_CENTER_ENV_PAIR');
+    }
+
     public static function level(string $name): string
     {
         $l = strtolower($name);
@@ -87,6 +102,8 @@ final class VictoriaLogs
         ?string $host,
         string $component,
         ?string $artifactHash,
+        ?string $environment = null,
+        ?string $envPair = null,
     ): array {
         $stamp = \DateTimeImmutable::createFromFormat('U.u', sprintf('%.6F', $time), new \DateTimeZone('UTC'));
         $entry = [
@@ -98,9 +115,19 @@ final class VictoriaLogs
             'source' => 'app',
             'component' => $component,
             'artifact_hash' => $artifactHash,
+            'environment' => $environment,
+            'env_pair' => $envPair,
         ];
 
         return array_filter($entry, static fn ($v) => $v !== null && $v !== '');
+    }
+
+    private static function trimmed(string $key): ?string
+    {
+        $v = self::env($key);
+        $v = $v === null ? '' : trim($v);
+
+        return $v === '' ? null : $v;
     }
 
     private static function env(string $key): ?string

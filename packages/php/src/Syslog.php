@@ -100,6 +100,8 @@ final class Syslog
                     'fallbackHost' => self::host($routeTable),
                     'fallbackPort' => self::port(),
                     'ident' => self::appName(),
+                    'environment' => VictoriaLogs::environment(),
+                    'envPair' => VictoriaLogs::envPair(),
                 ],
                 // Keep the handler's formatter (level and time are fields).
                 'formatter' => 'default',

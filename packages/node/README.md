@@ -86,6 +86,8 @@ throwing, never keeping the process alive. Each line carries:
 | `source` | `app` |
 | `component` | `OPSCENTER_APP_NAME`, else `app`; the exec wrapper uses `stdout` / `stderr` |
 | `artifact_hash` | `ARTIFACT_HASH` (12 chars), else the hostname's `-<12 hex>` |
+| `environment` | `OPS_CENTER_ENVIRONMENT` (`test` / `live`), left out when unset (B-64) |
+| `env_pair` | `OPS_CENTER_ENV_PAIR` (the live project's slug of a test/live pair), left out when unset |
 
 A POST that fails (error, timeout, non-2xx) sends its lines as UDP syslog
 instead. After 5 minutes with nothing shipped, one `[log-shipper] idle` line
