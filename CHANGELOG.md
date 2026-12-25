@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0 — 2026-12-25
 
 ### Log lines say which environment they come from (B-64)
 
