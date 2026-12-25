@@ -10,6 +10,8 @@ defmodule OpsCenter.Runtime.VictoriaLogsLogger do
 
   Why direct JSON instead of syslog: it gives real **queryable fields** —
   `service` (the project slug, unifying the old `app_name`/`service` split),
+  `environment` / `env_pair` (B-64: from `OPS_CENTER_ENVIRONMENT` /
+  `OPS_CENTER_ENV_PAIR`, set by OpsCenter for test projects and linked pairs),
   `artifact_hash` (the deploy correlation key, from `Logger.metadata[:artifact_hash]`
   or the `ARTIFACT_HASH`/`RELEASE_NODE` env), `component`, `level` — instead of
   metadata stuffed into the message text where the rsyslog template drops it.
@@ -72,12 +74,24 @@ defmodule OpsCenter.Runtime.VictoriaLogsLogger do
       "source" => "app",
       "component" => component(meta),
       "artifact_hash" => artifact_hash(meta),
+      "environment" => env_value("OPS_CENTER_ENVIRONMENT"),
+      "env_pair" => env_value("OPS_CENTER_ENV_PAIR"),
       "request_id" => meta[:request_id],
       "module" => module(meta[:mfa])
     })
   end
 
   # --- field helpers -------------------------------------------------------
+
+  # B-64: OpsCenter exports OPS_CENTER_ENVIRONMENT (test | live) and, for a
+  # linked test/live pair, OPS_CENTER_ENV_PAIR (the live project's slug).
+  # Unset or empty: the key is left out (drop_nils).
+  defp env_value(name) do
+    case System.get_env(name) do
+      v when is_binary(v) -> v |> String.trim() |> nilify()
+      _ -> nil
+    end
+  end
 
   defp component(meta) do
     case meta[:component] do

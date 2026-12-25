@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Log lines say which environment they come from (B-64)
+
+* The Elixir, PHP and Node JSON shippers add `environment` (from
+  `OPS_CENTER_ENVIRONMENT`: `test` or `live`) and `env_pair` (from
+  `OPS_CENTER_ENV_PAIR`: the live project's slug of a linked test/live
+  pair) to every record when OpsCenter sets them. Unset or empty: the keys
+  are left out, so nothing changes for a project without an environment.
+* PHP: `VictoriaLogs::environment()` / `envPair()`; `VictoriaLogs::entry()`
+  and `Monolog\VictoriaLogsHandler` take them as optional trailing
+  arguments; the `opscenter` channel passes them. Node: `environment()` /
+  `envPair()` in `victorialogs.js`; `LogEntry` gains the two fields.
+* The UDP syslog path has no structured fields and gets no environment;
+  OpsCenter's log tools take it from the project instead.
+
 ## 1.5.0 — 2026-12-25
 
 ### PHP and Node ship logs as JSON to VictoriaLogs (B-62)

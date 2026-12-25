@@ -42,6 +42,9 @@ final class VictoriaLogsHandler extends AbstractProcessingHandler
         bool $bubble = true,
         ?HttpTransport $transport = null,
         ?HandlerInterface $fallback = null,
+        // B-64: the environment fields, last so positional callers keep working.
+        private readonly ?string $environment = null,
+        private readonly ?string $envPair = null,
     ) {
         parent::__construct($level, $bubble);
         $this->transport = $transport ?? new StreamTransport(connectTimeout: 1, timeout: 2);
@@ -80,6 +83,8 @@ final class VictoriaLogsHandler extends AbstractProcessingHandler
                 $this->host,
                 $this->component,
                 $this->artifactHash,
+                $this->environment,
+                $this->envPair,
             );
             $json = json_encode($entry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
             if (is_string($json)) {

@@ -72,6 +72,8 @@ export const fetchTransport: Transport;
 export interface LogEntry {
   _msg: string; _time: string; level: string; service: string; host?: string;
   source: 'app'; component: string; artifact_hash?: string;
+  /** B-64: from OPS_CENTER_ENVIRONMENT / OPS_CENTER_ENV_PAIR, when set. */
+  environment?: string; env_pair?: string;
 }
 export interface Logger {
   kind: 'victorialogs' | 'syslog';
