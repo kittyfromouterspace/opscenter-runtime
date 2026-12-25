@@ -45,11 +45,22 @@ Use the https URL: the OpsCenter builder fetches over https only.
    statics when needed.
 
 3. Logging: set `LOG_CHANNEL=opscenter` (OpsCenter does this for the
-   laravel stack). The provider defines that channel: RFC 3164 syslog over
-   UDP to the host (`SYSLOG_HOST`, else the default gateway; port
-   `SYSLOG_PORT`, else 514), app name `HEARTBEAT_PROJECT_SLUG`
-   (`OPSCENTER_APP_NAME` overrides), level `LOG_LEVEL` (default info). It
-   needs no `ext-sockets`. Laravel's own `syslog` channel writes to a local
+   laravel stack). The provider defines that channel, level `LOG_LEVEL`
+   (default info):
+   - with `VICTORIALOGS_URL` (OpsCenter sets it): JSON lines POSTed to
+     `$VICTORIALOGS_URL/insert/jsonline`, the Elixir runtime's fields
+     (B-313): `_msg` (channel, level, message and context), `_time`,
+     `level`, `service` (`HEARTBEAT_PROJECT_SLUG`, else
+     `OPSCENTER_APP_NAME`), `host` (the VM hostname), `source: app`,
+     `component` (`OPSCENTER_APP_NAME`, else `app`), `artifact_hash`
+     (`ARTIFACT_HASH`, else the hostname's `-<12 hex>`). One POST per
+     record (1 s connect, 2 s total); a failed POST sends the record as UDP
+     syslog instead. Plain http goes only to loopback and private IPs
+     (`UrlPolicy`);
+   - without it: RFC 3164 syslog over UDP to the host (`SYSLOG_HOST`, else
+     the default gateway; port `SYSLOG_PORT`, else 514), app name
+     `HEARTBEAT_PROJECT_SLUG` (`OPSCENTER_APP_NAME` overrides).
+   Neither needs `ext-sockets` or `ext-curl`. Laravel's own `syslog` channel writes to a local
    syslog daemon, which the guest VM does not run, so its lines are lost.
    An app that defines `logging.channels.opscenter` itself keeps its own.
 

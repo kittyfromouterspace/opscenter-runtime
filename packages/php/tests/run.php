@@ -388,6 +388,152 @@ if (class_exists(\Monolog\Logger::class)) {
     echo "skip - monolog not installed (UDP delivery test needs composer install with require-dev)\n";
 }
 
+// --- VictoriaLogs: JSON lines with service (B-62, parity with Elixir B-313) -----
+
+use OpsCenter\Runtime\VictoriaLogs;
+
+$vlVars = ['VICTORIALOGS_URL', 'HEARTBEAT_PROJECT_SLUG', 'OPSCENTER_APP_NAME', 'ARTIFACT_HASH', 'SYSLOG_HOST', 'SYSLOG_PORT', 'LOG_LEVEL'];
+clear_env($vlVars);
+ok(VictoriaLogs::ingestUrl() === null, 'vl: no ingest URL without VICTORIALOGS_URL');
+putenv('VICTORIALOGS_URL=http://172.20.1.1:9428/');
+ok(VictoriaLogs::ingestUrl() === 'http://172.20.1.1:9428/insert/jsonline', 'vl: ingest URL from VICTORIALOGS_URL, trailing slash dropped');
+putenv('VICTORIALOGS_URL=ftp://x');
+ok(VictoriaLogs::ingestUrl() === null, 'vl: a non-http URL is not used');
+putenv('VICTORIALOGS_URL=not a url');
+ok(VictoriaLogs::ingestUrl() === null, 'vl: garbage is not used');
+clear_env($vlVars);
+
+ok(VictoriaLogs::service() === 'php' && VictoriaLogs::component() === 'app', 'vl: service php and component app by default');
+putenv('OPSCENTER_APP_NAME=worker');
+ok(VictoriaLogs::service() === 'worker', 'vl: OPSCENTER_APP_NAME is the service without a project slug');
+putenv('HEARTBEAT_PROJECT_SLUG=example_app');
+ok(VictoriaLogs::service() === 'example_app' && VictoriaLogs::component() === 'worker', 'vl: the project slug is the service, the app name the component');
+clear_env($vlVars);
+
+ok(VictoriaLogs::artifactHash('example-app-0123456789ab') === '0123456789ab', 'vl: artifact hash from the VM name');
+ok(VictoriaLogs::artifactHash('laptop') === null, 'vl: no artifact hash from a plain hostname');
+putenv('ARTIFACT_HASH=fedcba9876543210ffff');
+ok(VictoriaLogs::artifactHash('example-app-0123456789ab') === 'fedcba987654', 'vl: ARTIFACT_HASH wins, cut to 12');
+clear_env($vlVars);
+
+ok(VictoriaLogs::level('ERROR') === 'error' && VictoriaLogs::level('Warning') === 'warning' && VictoriaLogs::level('nope') === 'info', 'vl: level names as in Elixir');
+
+$entry = VictoriaLogs::entry('payment captured', 'warning', 1766656800.123456, 'example_app', 'example-app-0123456789ab', 'app', '0123456789ab');
+ok($entry === [
+    '_msg' => 'payment captured',
+    '_time' => '2025-12-25T10:00:00.123456Z',
+    'level' => 'warning',
+    'service' => 'example_app',
+    'host' => 'example-app-0123456789ab',
+    'source' => 'app',
+    'component' => 'app',
+    'artifact_hash' => '0123456789ab',
+], 'vl: an entry carries the B-313 fields');
+ok(!array_key_exists('artifact_hash', VictoriaLogs::entry('x', 'info', 0.0, 's', 'h', 'app', null)), 'vl: empty fields are left out');
+
+// The opscenter channel picks JSON when VICTORIALOGS_URL is usable.
+putenv('VICTORIALOGS_URL=http://172.20.1.1:9428');
+putenv('HEARTBEAT_PROJECT_SLUG=example_app');
+putenv('SYSLOG_HOST=172.20.1.1');
+$vc = Syslog::laravelChannel($dir . '/route');
+ok($vc['handler'] === 'OpsCenter\Runtime\Monolog\VictoriaLogsHandler', 'vl: channel uses the VictoriaLogs handler with VICTORIALOGS_URL');
+ok($vc['handler_with']['url'] === 'http://172.20.1.1:9428/insert/jsonline' && $vc['handler_with']['service'] === 'example_app', 'vl: channel url and service');
+ok($vc['handler_with']['fallbackHost'] === '172.20.1.1' && $vc['handler_with']['fallbackPort'] === 514 && $vc['handler_with']['ident'] === 'example_app', 'vl: channel keeps syslog as the fallback');
+ok(($vc['formatter'] ?? null) === 'default' && ($vc['level'] ?? null) === 'info', 'vl: channel keeps the handler formatter, info by default');
+clear_env($vlVars);
+ok(Syslog::laravelChannel($dir . '/route')['handler'] === 'OpsCenter\Runtime\Monolog\UdpSyslogHandler', 'vl: channel falls back to UDP syslog without VICTORIALOGS_URL');
+
+if (class_exists(\Monolog\Logger::class)) {
+    $posts = [];
+    $transport = new CallableTransport(function (string $url, array $headers, string $body) use (&$posts) {
+        $posts[] = [$url, $headers, $body];
+
+        return [204, ''];
+    });
+    $vh = new \OpsCenter\Runtime\Monolog\VictoriaLogsHandler(
+        url: 'http://127.0.0.1:9/insert/jsonline',
+        service: 'example_app',
+        component: 'app',
+        host: 'example-app-0123456789ab',
+        artifactHash: '0123456789ab',
+        transport: $transport,
+    );
+    $vlog = new \Monolog\Logger('production', [$vh]);
+    $vlog->error('payment webhook failed', ['order' => 42]);
+    ok(count($posts) === 1 && $posts[0][0] === 'http://127.0.0.1:9/insert/jsonline', 'vl: one POST per record to the ingest URL');
+    ok(($posts[0][1]['Content-Type'] ?? null) === 'application/stream+json', 'vl: stream+json content type');
+    $line = json_decode($posts[0][2], true);
+    ok(is_array($line) && $line['level'] === 'error' && $line['service'] === 'example_app' && $line['source'] === 'app'
+        && $line['host'] === 'example-app-0123456789ab' && $line['artifact_hash'] === '0123456789ab', 'vl: the line carries the B-313 fields');
+    ok(str_contains($line['_msg'] ?? '', 'payment webhook failed') && str_contains($line['_msg'], '"order":42'), 'vl: _msg holds the message and its context');
+    ok(!str_ends_with($line['_msg'], "\n") && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/', $line['_time'] ?? '') === 1, 'vl: no trailing newline, ISO UTC time');
+
+    $posts = [];
+    $vh->handleBatch([
+        new \Monolog\LogRecord(new \DateTimeImmutable(), 'production', \Monolog\Level::Info, 'one'),
+        new \Monolog\LogRecord(new \DateTimeImmutable(), 'production', \Monolog\Level::Warning, 'two'),
+    ]);
+    ok(count($posts) === 1 && count(explode("\n", $posts[0][2])) === 2, 'vl: a batch is one POST with one line per record');
+
+    foreach (['throws' => fn () => throw new \RuntimeException('down'), 'status 500' => fn () => [500, 'no']] as $case => $fn) {
+        $fellBack = new \ArrayObject();
+        $fallback = new class ($fellBack) extends \Monolog\Handler\AbstractProcessingHandler {
+            public function __construct(private \ArrayObject $sink) { parent::__construct(); }
+            protected function write(\Monolog\LogRecord $record): void { $this->sink->append($record->message); }
+        };
+        $failing = new \OpsCenter\Runtime\Monolog\VictoriaLogsHandler(
+            url: 'http://127.0.0.1:9/insert/jsonline',
+            service: 'example_app',
+            transport: new CallableTransport($fn),
+            fallback: $fallback,
+        );
+        $threw = false;
+        try {
+            (new \Monolog\Logger('production', [$failing]))->error('kept line');
+        } catch (\Throwable) {
+            $threw = true;
+        }
+        ok(!$threw && $fellBack->getArrayCopy() === ['kept line'], "vl: a failed POST ({$case}) goes to the syslog fallback, nothing throws");
+    }
+
+    // End to end: the channel config builds a handler that reaches an HTTP
+    // listener (a child PHP process that records one request).
+    $e2e = tmpdir('vl_e2e');
+    $listener = <<<'PHPL'
+$srv = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+file_put_contents($argv[1] . '/port', substr(strrchr(stream_socket_get_name($srv, false), ':'), 1));
+$conn = @stream_socket_accept($srv, 10);
+$req = '';
+if ($conn) {
+    stream_set_timeout($conn, 5);
+    while (!str_contains($req, "\r\n\r\n") && !feof($conn)) { $req .= fread($conn, 8192); }
+    [$head, $body] = array_pad(explode("\r\n\r\n", $req, 2), 2, '');
+    $len = preg_match('/Content-Length:\s*(\d+)/i', $head, $m) ? (int) $m[1] : 0;
+    while (strlen($body) < $len && !feof($conn)) { $body .= fread($conn, 8192); }
+    fwrite($conn, "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    fclose($conn);
+    file_put_contents($argv[1] . '/request', $head . "\r\n\r\n" . $body);
+}
+PHPL;
+    $proc = proc_open([PHP_BINARY, '-r', $listener, $e2e], [], $pipes);
+    for ($i = 0; $i < 100 && !is_file($e2e . '/port'); $i++) {
+        usleep(50_000);
+    }
+    putenv('VICTORIALOGS_URL=http://127.0.0.1:' . trim((string) @file_get_contents($e2e . '/port')));
+    putenv('HEARTBEAT_PROJECT_SLUG=example_app');
+    $cc = Syslog::laravelChannel();
+    $h = new $cc['handler'](...$cc['handler_with']);
+    (new \Monolog\Logger('production', [$h]))->warning('end to end');
+    proc_close($proc);
+    $req = (string) @file_get_contents($e2e . '/request');
+    $got = json_decode((string) (explode("\r\n\r\n", $req, 2)[1] ?? ''), true);
+    ok(str_starts_with($req, 'POST /insert/jsonline') && is_array($got) && $got['service'] === 'example_app'
+        && $got['level'] === 'warning' && str_contains($got['_msg'], 'end to end'), 'vl: a record logged through the channel reaches VictoriaLogs over HTTP');
+    clear_env($vlVars);
+} else {
+    echo "skip - monolog not installed (VictoriaLogs handler tests need composer install with require-dev)\n";
+}
+
 // --- Stage: TEST banner, tab title, mail subject (B-26) ------------------------
 
 $stageVars = ['OPS_CENTER_STAGE', 'OPS_CENTER_TEST_DATA'];

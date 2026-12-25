@@ -25,7 +25,7 @@ The package isn't on npm. Install it from its split repository at a signed tag:
 ## Run the server through `opscenter-runtime-exec`
 
 ```sh
-opscenter-runtime-exec --syslog --heartbeat 60 --metrics 60 -- node server.js
+opscenter-runtime-exec --logs --heartbeat 60 --metrics 60 -- node server.js
 ```
 
 It does the following:
@@ -36,8 +36,12 @@ It does the following:
 2. Starts the command with the bundle and `OPSCENTER_RUNTIME_BOOTSTRAPPED=1`
    in its environment.
 3. Forwards SIGTERM, SIGINT and SIGHUP, and exits with the child's code.
-4. With `--syslog`, copies every stdout/stderr line to the host's syslog
-   (stderr as `err`) and still passes it through.
+4. With `--logs` (older name `--syslog`), copies every stdout/stderr line
+   to the host's log store and still passes it through. With
+   `VICTORIALOGS_URL` set (OpsCenter sets it) the lines go as JSON to
+   VictoriaLogs (see [Logs](#logs)), component `stdout` / `stderr`, stderr
+   as `error`; otherwise as UDP syslog. The last lines are flushed on exit
+   (at most 2 s).
 5. With `--heartbeat` and `--metrics`, reports every N seconds.
 
 If the bundle can't be fetched and there's no usable fallback, it exits 1
@@ -50,7 +54,7 @@ per VM reports.
 ## In code
 
 ```js
-import { bootstrap, health, runtime, sendHeartbeat, pushMetrics, createSyslog } from 'opscenter-runtime';
+import { bootstrap, health, runtime, sendHeartbeat, pushMetrics, createLogger } from 'opscenter-runtime';
 
 await bootstrap(); // no-op without a boot token, or when the exec wrapper already ran
 
@@ -63,9 +67,31 @@ export function GET() {
 runtime.registerMigrationsPending(() => pendingCount); // optional probes
 runtime.registerCollector(() => [{ name: 'jobs_waiting', kind: 'gauge', value: waiting }]);
 
-const log = createSyslog();
+const log = createLogger();
 log.send('payment captured', 'info');
 ```
+
+## Logs
+
+`createLogger()` (and `opscenter-runtime-exec --logs`) ship like the Elixir
+runtime (B-313): newline-separated JSON POSTed to
+`$VICTORIALOGS_URL/insert/jsonline`, batched (100 lines or 1 s), never
+throwing, never keeping the process alive. Each line carries:
+
+| field | value |
+|---|---|
+| `_msg`, `_time`, `level` | the line, ISO time, `debug` … `emergency` |
+| `service` | `HEARTBEAT_PROJECT_SLUG`, else `OPSCENTER_APP_NAME`, else `node` |
+| `host` | the VM hostname |
+| `source` | `app` |
+| `component` | `OPSCENTER_APP_NAME`, else `app`; the exec wrapper uses `stdout` / `stderr` |
+| `artifact_hash` | `ARTIFACT_HASH` (12 chars), else the hostname's `-<12 hex>` |
+
+A POST that fails (error, timeout, non-2xx) sends its lines as UDP syslog
+instead. After 5 minutes with nothing shipped, one `[log-shipper] idle` line
+(component `log_shipper`) tells OpsCenter the path is alive. Without
+`VICTORIALOGS_URL` everything goes as UDP syslog (`createSyslog()`, RFC 3164,
+facility local0), as before.
 
 ## Cron check-ins
 
@@ -130,8 +156,10 @@ has replaced the data). Test means `OPS_CENTER_STAGE` is anything but
 | `OPS_CENTER_URL` | Control-plane URL. Otherwise `/run/ops/endpoint` is read. |
 | `HEARTBEAT_ENDPOINT`, `HEARTBEAT_TOKEN`, `HEARTBEAT_PROJECT_SLUG` | Set by OpsCenter. Heartbeat and metrics are no-ops when unset. |
 | `METRICS_ENDPOINT`, `OPS_CENTER_METRICS_TOKEN` | Optional overrides. |
-| `SYSLOG_HOST`, `SYSLOG_PORT` | Default: the VM's default gateway, port 514. |
-| `OPSCENTER_APP_NAME` | Syslog app name. Default: the project slug. |
+| `VICTORIALOGS_URL` | Set by OpsCenter. Logs go there as JSON; unset means UDP syslog. |
+| `OPSCENTER_LOG_IDLE_BEAT_MS` | Idle line interval in ms (default 300000); `off` turns it off. |
+| `SYSLOG_HOST`, `SYSLOG_PORT` | Syslog (unset URL and fallback). Default: the VM's default gateway, port 514. |
+| `OPSCENTER_APP_NAME` | Syslog app name (default: the project slug) and the JSON `component`. |
 | `OPSCENTER_PLAIN_HTTP_HOSTS` | Hostnames allowed over plain http. By default only https, loopback and private IP literals receive credentials. |
 
 ## Development

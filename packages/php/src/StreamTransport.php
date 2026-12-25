@@ -12,6 +12,16 @@ namespace OpsCenter\Runtime;
  */
 final class StreamTransport implements HttpTransport
 {
+    /**
+     * @param int $connectTimeout seconds to connect (curl)
+     * @param int $timeout        seconds for the whole request
+     */
+    public function __construct(
+        private readonly int $connectTimeout = 2,
+        private readonly int $timeout = 10,
+    ) {
+    }
+
     public function post(string $url, array $headers, string $body): array
     {
         UrlPolicy::assertAllowed($url);
@@ -36,8 +46,8 @@ final class StreamTransport implements HttpTransport
             CURLOPT_POSTFIELDS => $body,
             CURLOPT_HTTPHEADER => $headerLines,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CONNECTTIMEOUT => 2,
-            CURLOPT_TIMEOUT => 10,
+            CURLOPT_CONNECTTIMEOUT => $this->connectTimeout,
+            CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
@@ -79,12 +89,12 @@ final class StreamTransport implements HttpTransport
     }
 
     /** @return array<string,array<string,mixed>> */
-    public static function streamOptions(): array
+    public static function streamOptions(int $timeout = 10): array
     {
         return [
             'http' => [
                 'method' => 'POST',
-                'timeout' => 10,
+                'timeout' => $timeout,
                 'ignore_errors' => true,
                 'follow_location' => 0,
                 'max_redirects' => 0,
@@ -99,7 +109,7 @@ final class StreamTransport implements HttpTransport
 
     private function viaStreams(string $url, array $headers, string $body): array
     {
-        $options = self::streamOptions();
+        $options = self::streamOptions($this->timeout);
         $options['http']['header'] = self::headerLines($headers);
         $options['http']['content'] = $body;
         $context = stream_context_create($options);
