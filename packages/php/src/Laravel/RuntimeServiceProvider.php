@@ -9,6 +9,7 @@ use Illuminate\Support\ServiceProvider;
 use OpsCenter\Runtime\Bootstrap;
 use OpsCenter\Runtime\Health;
 use OpsCenter\Runtime\Runtime;
+use OpsCenter\Runtime\Stage;
 use OpsCenter\Runtime\Syslog;
 
 /**
@@ -22,6 +23,8 @@ use OpsCenter\Runtime\Syslog;
  *   - the `opscenter` log channel: UDP syslog to the host (the platform
  *     sets LOG_CHANNEL=opscenter; the guest has no local syslog daemon)
  *   - opscenter:heartbeat / opscenter:metrics artisan commands
+ *   - on a test site (OPS_CENTER_STAGE not `production`, B-26): the TEST
+ *     banner and `[TEST] ` title on every HTML page, `[TEST] ` mail subjects
  *   - default probes: migrations pending (files vs migrations table),
  *     drain-safe via queue size when a draining probe isn't registered
  *
@@ -79,11 +82,40 @@ final class RuntimeServiceProvider extends ServiceProvider
             $healthRoute = (bool) config('opscenter.health_route', true);
         }
 
+        self::wireStage($this->app);
+
         if ($healthRoute && $this->app->bound('router')) {
             $this->app['router']->get('/health', function () {
                 [, $body] = Health::handle();
 
                 return response()->json($body);
+            });
+        }
+    }
+
+    /**
+     * B-26: on a test site, push StageBanner as global middleware and prefix
+     * every outgoing mail subject. Nothing in production.
+     *
+     * @param \Illuminate\Contracts\Container\Container $app
+     */
+    public static function wireStage($app): void
+    {
+        if (!Stage::isTest()) {
+            return;
+        }
+
+        $kernel = 'Illuminate\Contracts\Http\Kernel';
+        if ($app->bound($kernel)) {
+            $app->make($kernel)->pushMiddleware(StageBanner::class);
+        }
+
+        if ($app->bound('events')) {
+            $app->make('events')->listen('Illuminate\Mail\Events\MessageSending', static function ($event): void {
+                $message = $event->message ?? null;
+                if (is_object($message) && method_exists($message, 'getSubject') && method_exists($message, 'subject')) {
+                    $message->subject(Stage::subject((string) ($message->getSubject() ?? '')));
+                }
             });
         }
     }

@@ -388,6 +388,58 @@ if (class_exists(\Monolog\Logger::class)) {
     echo "skip - monolog not installed (UDP delivery test needs composer install with require-dev)\n";
 }
 
+// --- Stage: TEST banner, tab title, mail subject (B-26) ------------------------
+
+$stageVars = ['OPS_CENTER_STAGE', 'OPS_CENTER_TEST_DATA'];
+clear_env($stageVars);
+ok(\OpsCenter\Runtime\Stage::isTest() === true, 'stage: unset counts as test');
+putenv('OPS_CENTER_STAGE=staging');
+ok(\OpsCenter\Runtime\Stage::isTest() === true, 'stage: anything but production is test');
+putenv('OPS_CENTER_STAGE=production');
+ok(\OpsCenter\Runtime\Stage::isTest() === false, 'stage: production is not test');
+$prodHtml = '<html><head><title>Shop</title></head><body>hi</body></html>';
+ok(\OpsCenter\Runtime\Stage::inject($prodHtml) === $prodHtml, 'stage: production leaves the page alone');
+ok(\OpsCenter\Runtime\Stage::subject('Welcome') === 'Welcome', 'stage: production leaves the subject alone');
+
+putenv('OPS_CENTER_STAGE=test');
+ok(\OpsCenter\Runtime\Stage::bannerText() === 'TEST', 'stage: banner says only TEST by default');
+putenv('OPS_CENTER_TEST_DATA=masked');
+ok(\OpsCenter\Runtime\Stage::bannerText() === 'TEST: dati non reali / not real data', 'stage: banner claims masked data only when told');
+putenv('OPS_CENTER_TEST_DATA');
+
+$html = '<html><head><title>Shop</title></head><body class="x">hi</body></html>';
+$out = \OpsCenter\Runtime\Stage::inject($html);
+ok(preg_match('#<body class="x"><div id="opscenter-stage-banner" role="status"[^>]*>TEST</div>hi#', $out) === 1, 'stage: banner right after <body ...>');
+ok(str_contains($out, '<title>[TEST] Shop</title>'), 'stage: title gets [TEST]');
+ok(\OpsCenter\Runtime\Stage::inject($out) === $out, 'stage: inject is idempotent');
+ok(\OpsCenter\Runtime\Stage::inject('partial <div>') === 'partial <div>', 'stage: no <body>, no change');
+ok(\OpsCenter\Runtime\Stage::subject('Welcome') === '[TEST] Welcome', 'stage: subject gets [TEST]');
+ok(\OpsCenter\Runtime\Stage::subject('[TEST] Welcome') === '[TEST] Welcome', 'stage: subject prefix once');
+
+final class StageFakeHeaders
+{
+    public function __construct(private array $h) {}
+    public function get(string $k): ?string { return $this->h[strtolower($k)] ?? null; }
+}
+final class StageFakeResponse
+{
+    public StageFakeHeaders $headers;
+    public function __construct(private string $content, array $headers) { $this->headers = new StageFakeHeaders($headers); }
+    public function getContent(): string|false { return $this->content; }
+    public function setContent(?string $c): static { $this->content = (string) $c; return $this; }
+}
+$r = new StageFakeResponse($html, ['content-type' => 'text/html; charset=UTF-8']);
+\OpsCenter\Runtime\Stage::rewriteResponse($r);
+ok(str_contains($r->getContent(), 'opscenter-stage-banner'), 'stage: an HTML response is rewritten');
+$j = new StageFakeResponse('{"a":"<body>"}', ['content-type' => 'application/json']);
+\OpsCenter\Runtime\Stage::rewriteResponse($j);
+ok($j->getContent() === '{"a":"<body>"}', 'stage: a JSON response is not');
+$g = new StageFakeResponse('<body>x</body>', ['content-type' => 'text/html', 'content-encoding' => 'gzip']);
+\OpsCenter\Runtime\Stage::rewriteResponse($g);
+ok($g->getContent() === '<body>x</body>', 'stage: an encoded response is not');
+ok(str_contains(\OpsCenter\Runtime\Stage::bufferCallback('<body>x</body>'), 'opscenter-stage-banner'), 'stage: the plain-PHP output buffer injects the banner');
+clear_env($stageVars);
+
 // --- Laravel provider (optional) ----------------------------------------------
 
 if (class_exists(\OpsCenter\Runtime\Laravel\RuntimeServiceProvider::class)) {
@@ -403,6 +455,39 @@ if (class_exists(\OpsCenter\Runtime\Laravel\RuntimeServiceProvider::class)) {
     $config->set('logging.channels.opscenter', ['driver' => 'custom', 'via' => 'App\Logging\Mine']);
     \OpsCenter\Runtime\Laravel\RuntimeServiceProvider::defineLogChannel($config);
     ok($config->get('logging.channels.opscenter.driver') === 'custom', 'provider keeps an opscenter channel the app defines itself');
+
+    // B-26: stage wiring with a fake HTTP kernel and event dispatcher
+    $stageApp = new \Illuminate\Container\Container();
+    $fakeKernel = new class () {
+        public array $pushed = [];
+        public function pushMiddleware(string $m): static { $this->pushed[] = $m; return $this; }
+    };
+    $fakeEvents = new class () {
+        public array $listeners = [];
+        public function listen(string $e, callable $l): void { $this->listeners[$e] = $l; }
+    };
+    $stageApp->instance('Illuminate\Contracts\Http\Kernel', $fakeKernel);
+    $stageApp->instance('events', $fakeEvents);
+    putenv('OPS_CENTER_STAGE=test');
+    \OpsCenter\Runtime\Laravel\RuntimeServiceProvider::wireStage($stageApp);
+    ok($fakeKernel->pushed === [\OpsCenter\Runtime\Laravel\StageBanner::class], 'stage: provider pushes the banner middleware on a test site');
+    $mail = new class () {
+        private ?string $s = 'Your booking';
+        public function getSubject(): ?string { return $this->s; }
+        public function subject(string $s): static { $this->s = $s; return $this; }
+    };
+    ($fakeEvents->listeners['Illuminate\Mail\Events\MessageSending'] ?? static fn () => null)((object) ['message' => $mail]);
+    ok($mail->getSubject() === '[TEST] Your booking', 'stage: provider prefixes outgoing mail subjects');
+    $prodKernel = new class () {
+        public array $pushed = [];
+        public function pushMiddleware(string $m): static { $this->pushed[] = $m; return $this; }
+    };
+    $prodApp = new \Illuminate\Container\Container();
+    $prodApp->instance('Illuminate\Contracts\Http\Kernel', $prodKernel);
+    putenv('OPS_CENTER_STAGE=production');
+    \OpsCenter\Runtime\Laravel\RuntimeServiceProvider::wireStage($prodApp);
+    ok($prodKernel->pushed === [], 'stage: provider wires nothing in production');
+    putenv('OPS_CENTER_STAGE');
 } else {
     echo "skip - illuminate not installed (provider tests need composer install with require-dev)\n";
 }

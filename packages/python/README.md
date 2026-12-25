@@ -29,6 +29,20 @@ def my_metrics():
 `GET /health`, tracks in-flight requests for drain-safety, and starts
 heartbeat + metrics threads in exactly one worker process.
 
+## TEST banner (B-26)
+
+With `OpsCenterRuntime(app)`, every HTML page of a test site gets a fixed
+banner right after `<body>` and `[TEST] ` before its title (login and error
+pages included). For mail, pass subjects through
+`opscenter_runtime.stage.subject(subject)`.
+
+The banner says `TEST`, or `TEST: dati non reali / not real data` once
+`OPS_CENTER_TEST_DATA=masked` is set (do that only after an anonymised copy
+has replaced the data). Test means `OPS_CENTER_STAGE` is anything but
+`production`, unset included; Ops Center sets it for every project.
+
+Streamed and already-encoded responses are left alone.
+
 ## Framework-free
 
 ```python

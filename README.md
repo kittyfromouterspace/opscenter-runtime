@@ -19,6 +19,15 @@ installs depend on them.
 
 All three implement the same wire contracts (bundle fetch, heartbeat payload, metrics schema v1) and are versioned together at 1.1.0. See `docs/quality-gate.md` for the quality gate runner and its shared steps.
 
+## TEST banner (B-26)
+
+`OPS_CENTER_STAGE` (set by Ops Center: `production` for a live or platform
+project, `test` otherwise; unset counts as test) turns into a banner at the
+top of every HTML page, `[TEST] ` in the tab title and `[TEST] ` in mail
+subjects. Phoenix: `plug OpsCenter.Runtime.StagePlug` in the endpoint and
+`OpsCenter.Runtime.Stage.subject/1` for mail. PHP, Python and Node: see
+their READMEs (automatic in Laravel and Flask).
+
 ## Transport security
 
 Calls that carry a credential (secret bundle, heartbeat, metrics push) go

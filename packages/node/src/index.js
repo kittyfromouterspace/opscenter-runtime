@@ -7,3 +7,7 @@ export { handle as health } from './health.js';
 export { createSyslog, formatLine as syslogLine, host as syslogHost, port as syslogPort, appName as syslogAppName } from './syslog.js';
 export { fetchTransport } from './transport.js';
 export { checkin as cronCheckin, withCheckin as withCronCheckin, checkinUrl as cronCheckinUrl } from './checkin.js';
+export {
+  isTest as stageIsTest, bannerText as stageBannerText, bannerHtml as stageBannerHtml,
+  stageBannerProps, inject as stageInject, subject as stageSubject, stageTitle, stageMailPlugin,
+} from './stage.js';

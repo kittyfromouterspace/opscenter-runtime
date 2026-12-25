@@ -85,6 +85,44 @@ message. A thrown string, number or `null` sends no class at all. A check-in nev
 `CRON_CHECKIN_ENDPOINT`, else derived from `HEARTBEAT_ENDPOINT`; token
 `HEARTBEAT_TOKEN`.
 
+## TEST banner (B-26)
+
+In the Next.js root layout:
+
+```jsx
+import { stageBannerProps, stageTitle } from 'opscenter-runtime';
+import { connection } from 'next/server';
+
+export async function generateMetadata() {
+  await connection();               // read the stage per request, not at build
+  return { title: stageTitle('Shop') };
+}
+
+export default async function RootLayout({ children }) {
+  await connection();
+  const banner = stageBannerProps();
+  return (
+    <html lang="it">
+      <body>{banner && <div {...banner} />}{children}</body>
+    </html>
+  );
+}
+```
+
+**Read the stage at request time.** The build runs without
+`OPS_CENTER_STAGE`, which counts as test: a layout rendered statically at
+build would carry the TEST banner into production. `await connection()` (or
+`export const dynamic = 'force-dynamic'`) makes the layout read the stage of
+the running app.
+
+Mail with nodemailer: `transporter.use('compile', stageMailPlugin)`. For raw
+HTML there is `stageInject(html)`, for other mail `stageSubject(subject)`.
+
+The banner says `TEST`, or `TEST: dati non reali / not real data` once
+`OPS_CENTER_TEST_DATA=masked` is set (do that only after an anonymised copy
+has replaced the data). Test means `OPS_CENTER_STAGE` is anything but
+`production`, unset included; Ops Center sets it for every project.
+
 ## Environment
 
 | Variable | Meaning |

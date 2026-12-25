@@ -75,3 +75,13 @@ export function cronCheckin(name: string, status: CronCheckinStatus, options?: C
 /** Run `job` between start and success/fail check-ins; rethrows the job's error. */
 export function withCronCheckin<T>(name: string, job: () => T | Promise<T>, options?: Omit<CronCheckinOptions, 'durationMs' | 'error'>): Promise<T>;
 export function cronCheckinUrl(name: string, env?: Env): string | null;
+
+// B-26: TEST banner, tab title and mail subject from OPS_CENTER_STAGE.
+export function stageIsTest(env?: Env): boolean;
+export function stageBannerText(env?: Env): string;
+export function stageBannerHtml(env?: Env): string;
+export function stageBannerProps(env?: Env): { id: string; role: string; style: Record<string, string>; children: string } | null;
+export function stageInject(html: string, env?: Env): string;
+export function stageSubject(text: string, env?: Env): string;
+export function stageTitle(title: string, env?: Env): string;
+export function stageMailPlugin(mail: { data?: { subject?: unknown } }, callback: (err?: Error) => void): void;

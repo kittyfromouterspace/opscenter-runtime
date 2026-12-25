@@ -45,3 +45,18 @@ The stage rule (unset/test/production/odd values), the two texts, banner
 insertion after `<body>` with attributes, no insertion without `<body>` or
 for non-HTML, title prefix once, subject prefix once, and production
 leaves everything unchanged.
+
+## Decisions during the build
+
+- The banner is `position:sticky` at the top of `<body>`, not `fixed`, so it
+  never covers the page's own header.
+- Laravel: `illuminate/http` is not a dev dependency, so the middleware and
+  the plain-PHP output buffer share `Stage::rewriteResponse()`, which only
+  needs `headers->get()`, `getContent()` and `setContent()`. Streamed and
+  file responses return no content and are skipped.
+- Next.js has no hook a library can attach to the HTML, so the app adds a
+  few lines to its root layout. The README warns that a statically rendered
+  layout would bake the build's (unset, so test) stage into production.
+- A strict CSP without `'unsafe-inline'` for styles hides the banner's
+  styling; documented rather than worked around with an asset.
+- Static sites: no server code, so not covered here (raised separately).

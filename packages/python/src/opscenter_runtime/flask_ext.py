@@ -26,6 +26,7 @@ import threading
 from flask import Blueprint, jsonify
 
 from .bootstrap import Bootstrap
+from . import stage
 from .election import Election
 from .heartbeat import HeartbeatSender
 from .metrics import MetricsPusher
@@ -72,6 +73,12 @@ class OpsCenterRuntime:
             )
 
         app.register_blueprint(blueprint)
+
+        # B-26: the TEST banner and "[TEST] " title on every HTML page of a
+        # test site (OPS_CENTER_STAGE not "production").
+        @app.after_request
+        def _opscenter_stage(response):
+            return stage.rewrite_flask_response(response)
 
         @app.before_request
         def _opscenter_incr():
