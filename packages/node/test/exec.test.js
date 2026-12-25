@@ -110,6 +110,55 @@ test('--syslog copies stdout and stderr lines to UDP and still passes them throu
   assert.ok(got.some((l) => /^<131>.* shop\[\d+\]: err-line$/.test(l)), got.join('\n'));
 });
 
+test('--syslog with VICTORIALOGS_URL ships stdout and stderr as JSON lines', async () => {
+  const bodies = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      bodies.push({ url: req.url, type: req.headers['content-type'], body });
+      res.writeHead(204);
+      res.end();
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const dir = tempDir();
+  const r = await run(['--syslog', '--', ...node('console.log("out-line");console.error("err-line")')], {
+    OPSCENTER_BOOT_TOKEN_PATH: `${dir}/none`,
+    VICTORIALOGS_URL: `http://127.0.0.1:${server.address().port}`,
+    HEARTBEAT_PROJECT_SLUG: 'example_app',
+  });
+  server.close();
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /out-line/);
+  assert.match(r.err, /err-line/);
+  assert.ok(bodies.length >= 1, 'nothing was posted');
+  assert.ok(bodies.every((b) => b.url === '/insert/jsonline' && b.type === 'application/stream+json'));
+  const lines = bodies.flatMap((b) => b.body.split('\n')).map((l) => JSON.parse(l));
+  const out = lines.find((l) => l._msg === 'out-line');
+  const err = lines.find((l) => l._msg === 'err-line');
+  assert.deepEqual([out.service, out.level, out.component, out.source], ['example_app', 'info', 'stdout', 'app']);
+  assert.deepEqual([err.service, err.level, err.component], ['example_app', 'error', 'stderr']);
+});
+
+test('--logs is an alias of --syslog', async () => {
+  const sock = dgram.createSocket('udp4');
+  await new Promise((r) => sock.bind(0, '127.0.0.1', r));
+  const got = [];
+  sock.on('message', (m) => got.push(m.toString()));
+  const dir = tempDir();
+  const r = await run(['--logs', '--', ...node('console.log("alias-line")')], {
+    OPSCENTER_BOOT_TOKEN_PATH: `${dir}/none`,
+    SYSLOG_HOST: '127.0.0.1',
+    SYSLOG_PORT: String(sock.address().port),
+    HEARTBEAT_PROJECT_SLUG: 'shop',
+  });
+  await new Promise((res) => setTimeout(res, 100));
+  sock.close();
+  assert.equal(r.code, 0, r.err);
+  assert.ok(got.some((l) => /shop\[\d+\]: alias-line$/.test(l)), got.join('\n'));
+});
+
 test('usage error without a command', async () => {
   const r = await run([], {});
   assert.equal(r.code, 2);
