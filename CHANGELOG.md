@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.1 — 2026-12-25
+
+### Laravel: the TEST banner keeps the response's view (B-26)
+
+* `Stage::rewriteResponse()` changes a response only when the banner was
+  actually added, and keeps Laravel's `$original` (the View). In 1.4.0 the
+  rewrite replaced it with the page string, so view data read after the
+  middleware (`$response['key']`, `assertViewHas` in tests) failed with
+  "Invalid JSON was returned from the route". Other stacks are unchanged.
+
 ## 1.4.0 — 2026-12-25
 
 ### TEST banner from OPS_CENTER_STAGE (B-26)
