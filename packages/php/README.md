@@ -57,6 +57,26 @@ Use the https URL: the OpsCenter builder fetches over https only.
    `php artisan opscenter:heartbeat --interval=60` and
    `opscenter:metrics --interval=60` as long-lived processes.
 
+## TEST banner (B-26)
+
+On a test site every HTML page gets a fixed banner right after `<body>`,
+`[TEST] ` before its title, and every mail gets `[TEST] ` before its subject.
+
+- **Laravel:** automatic. The service provider pushes a global middleware
+  (login and error pages included) and listens to `MessageSending`.
+- **Plain PHP:** call `\OpsCenter\Runtime\Stage::startOutputBuffer();` first
+  thing in the front controller, and pass subjects through
+  `Stage::subject($subject)`.
+
+The banner says `TEST`, or `TEST: dati non reali / not real data` once
+`OPS_CENTER_TEST_DATA=masked` is set (do that only after an anonymised copy
+has replaced the data). Test means `OPS_CENTER_STAGE` is anything but
+`production`, unset included; Ops Center sets it for every project.
+
+Non-HTML, streamed and already-encoded responses are left alone. A strict
+`style-src` Content-Security-Policy without `'unsafe-inline'` hides the
+banner's styling; allow it, or style `#opscenter-stage-banner` yourself.
+
 ## Cron check-ins
 
 For a job the app schedules itself, declare a check-in cron in OpsCenter

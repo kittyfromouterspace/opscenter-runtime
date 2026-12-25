@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.0 — 2026-12-25
+
+### TEST banner from OPS_CENTER_STAGE (B-26)
+
+* On a test site (`OPS_CENTER_STAGE` anything but `production`, unset
+  included) every HTML page gets a fixed, uncloseable banner right after
+  `<body>`, the tab title gets `[TEST] ` and mail subjects get `[TEST] `.
+  The banner says `TEST`, or `TEST: dati non reali / not real data` when
+  `OPS_CENTER_TEST_DATA=masked`.
+* Laravel and Flask: automatic. Phoenix: `OpsCenter.Runtime.StagePlug` and
+  `Stage.subject/1`. Plain PHP: `Stage::startOutputBuffer()`. Next.js:
+  `stageBannerProps()` / `stageTitle()` in a per-request root layout, and
+  `stageMailPlugin` for nodemailer.
+
 ## 1.3.0 — 2026-12-24
 
 ### Quality gate for PHP and Node repos (new)
