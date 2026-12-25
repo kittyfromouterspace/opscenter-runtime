@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace OpsCenter\Runtime;
 
 /**
- * Where application logs go: UDP syslog to the host's rsyslog, which
- * forwards to VictoriaLogs. Same rules as the Elixir
+ * Where application logs go when VICTORIALOGS_URL is unset (and the
+ * fallback when a JSON POST fails, see VictoriaLogs): UDP syslog to the
+ * host's rsyslog, which forwards to VictoriaLogs. Same rules as the Elixir
  * OpsCenter.Runtime.SyslogLogger:
  *
  *   host      SYSLOG_HOST, else the default route gateway, else 127.0.0.1
@@ -81,6 +82,31 @@ final class Syslog
      */
     public static function laravelChannel(string $routeTable = '/proc/net/route'): array
     {
+        // B-62: JSON lines with `service` when VICTORIALOGS_URL is usable,
+        // the UDP syslog below as the fallback for a failed POST.
+        $url = VictoriaLogs::ingestUrl();
+        if ($url !== null) {
+            $host = VictoriaLogs::host();
+
+            return [
+                'driver' => 'monolog',
+                'handler' => 'OpsCenter\Runtime\Monolog\VictoriaLogsHandler',
+                'handler_with' => [
+                    'url' => $url,
+                    'service' => VictoriaLogs::service(),
+                    'component' => VictoriaLogs::component(),
+                    'host' => $host,
+                    'artifactHash' => VictoriaLogs::artifactHash($host),
+                    'fallbackHost' => self::host($routeTable),
+                    'fallbackPort' => self::port(),
+                    'ident' => self::appName(),
+                ],
+                // Keep the handler's formatter (level and time are fields).
+                'formatter' => 'default',
+                'level' => self::env('LOG_LEVEL') ?? 'info',
+            ];
+        }
+
         return [
             'driver' => 'monolog',
             'handler' => 'OpsCenter\Runtime\Monolog\UdpSyslogHandler',

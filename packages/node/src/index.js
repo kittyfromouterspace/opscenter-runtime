@@ -6,6 +6,7 @@ export { normalize as normalizeMetrics, payload as metricsPayload, endpoint as m
 export { handle as health } from './health.js';
 export { createSyslog, formatLine as syslogLine, host as syslogHost, port as syslogPort, appName as syslogAppName } from './syslog.js';
 export { fetchTransport } from './transport.js';
+export { createLogger, createShipper as createLogShipper, ingestUrl as logIngestUrl, buildEntry as logEntry } from './victorialogs.js';
 export { checkin as cronCheckin, withCheckin as withCronCheckin, checkinUrl as cronCheckinUrl } from './checkin.js';
 export {
   isTest as stageIsTest, bannerText as stageBannerText, bannerHtml as stageBannerHtml,

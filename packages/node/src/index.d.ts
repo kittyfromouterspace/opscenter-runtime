@@ -68,6 +68,26 @@ export function syslogPort(env?: Env): number;
 export function syslogAppName(env?: Env): string;
 export const fetchTransport: Transport;
 
+/** B-62: one JSON log line for VictoriaLogs (the Elixir B-313 fields). */
+export interface LogEntry {
+  _msg: string; _time: string; level: string; service: string; host?: string;
+  source: 'app'; component: string; artifact_hash?: string;
+}
+export interface Logger {
+  kind: 'victorialogs' | 'syslog';
+  send(message: string, severity?: Severity | 'critical' | 'emergency', extra?: { component?: string }): void;
+  flush(): Promise<void>;
+  close(): Promise<void> | void;
+}
+/** JSON to $VICTORIALOGS_URL/insert/jsonline when set (syslog fallback), UDP syslog otherwise. Never throws. */
+export function createLogger(options?: { env?: Env; transport?: Transport; hostname?: string }): Logger;
+export function createLogShipper(options?: {
+  env?: Env; transport?: Transport; hostname?: string; maxBatch?: number; flushMs?: number;
+  timeoutMs?: number; idleBeatMs?: number; fallback?: { send(message: string, severity?: string): void; close?(): void } | null;
+}): Logger;
+export function logIngestUrl(env?: Env): string | null;
+export function logEntry(o: { message: string; severity?: string; component?: string; date?: Date; env?: Env; hostname?: string }): LogEntry;
+
 export type CronCheckinStatus = 'start' | 'success' | 'fail';
 export interface CronCheckinOptions { durationMs?: number; error?: unknown; env?: Env; transport?: Transport }
 /** Report one run of an app-scheduled job (OpsCenter cron kind C). Never throws. */

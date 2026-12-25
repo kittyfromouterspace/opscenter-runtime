@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased (1.5.0)
+
+### PHP and Node ship logs as JSON to VictoriaLogs (B-62)
+
+* Same contract as the Elixir shipper (B-313): JSON lines to
+  `$VICTORIALOGS_URL/insert/jsonline` with `service` (the project slug),
+  `host`, `level`, `source`, `component` and `artifact_hash`. OpsCenter
+  files them under the project instead of as a host program named after
+  the syslog tag.
+* PHP: the `opscenter` channel uses the new
+  `Monolog\VictoriaLogsHandler` when `VICTORIALOGS_URL` is set (one POST
+  per record, short timeouts) and the UDP syslog handler otherwise.
+  `StreamTransport` takes optional timeouts.
+* Node: `createLogger()` and `opscenter-runtime-exec --logs` (`--syslog`
+  stays as an alias) batch lines (100 or 1 s), flush on exit and send an
+  idle line after 5 quiet minutes.
+* A failed POST falls back to UDP syslog, so an insert outage does not drop
+  lines. Without `VICTORIALOGS_URL` nothing changes.
+
 ## 1.4.1 — 2026-12-25
 
 ### Laravel: the TEST banner keeps the response's view (B-26)
