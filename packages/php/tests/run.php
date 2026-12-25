@@ -392,7 +392,7 @@ if (class_exists(\Monolog\Logger::class)) {
 
 use OpsCenter\Runtime\VictoriaLogs;
 
-$vlVars = ['VICTORIALOGS_URL', 'HEARTBEAT_PROJECT_SLUG', 'OPSCENTER_APP_NAME', 'ARTIFACT_HASH', 'SYSLOG_HOST', 'SYSLOG_PORT', 'LOG_LEVEL'];
+$vlVars = ['VICTORIALOGS_URL', 'HEARTBEAT_PROJECT_SLUG', 'OPSCENTER_APP_NAME', 'ARTIFACT_HASH', 'SYSLOG_HOST', 'SYSLOG_PORT', 'LOG_LEVEL', 'OPS_CENTER_ENVIRONMENT', 'OPS_CENTER_ENV_PAIR'];
 clear_env($vlVars);
 ok(VictoriaLogs::ingestUrl() === null, 'vl: no ingest URL without VICTORIALOGS_URL');
 putenv('VICTORIALOGS_URL=http://172.20.1.1:9428/');
@@ -431,6 +431,27 @@ ok($entry === [
 ], 'vl: an entry carries the B-313 fields');
 ok(!array_key_exists('artifact_hash', VictoriaLogs::entry('x', 'info', 0.0, 's', 'h', 'app', null)), 'vl: empty fields are left out');
 
+// B-64: environment and pair from the variables core sets.
+ok(VictoriaLogs::environment() === null && VictoriaLogs::envPair() === null, 'vl: no environment or pair without the variables');
+putenv('OPS_CENTER_ENVIRONMENT=test');
+putenv('OPS_CENTER_ENV_PAIR=example_app');
+ok(VictoriaLogs::environment() === 'test' && VictoriaLogs::envPair() === 'example_app', 'vl: environment and pair from OPS_CENTER_ENVIRONMENT / OPS_CENTER_ENV_PAIR');
+clear_env($vlVars);
+$envEntry = VictoriaLogs::entry('x', 'error', 0.0, 'example_app_test', 'h', 'app', null, 'test', 'example_app');
+ok(($envEntry['environment'] ?? null) === 'test' && ($envEntry['env_pair'] ?? null) === 'example_app', 'vl: an entry carries environment and env_pair when given');
+$bareEntry = VictoriaLogs::entry('x', 'info', 0.0, 's', 'h', 'app', null);
+ok(!array_key_exists('environment', $bareEntry) && !array_key_exists('env_pair', $bareEntry), 'vl: no environment fields without values');
+
+putenv('VICTORIALOGS_URL=http://172.20.1.1:9428');
+putenv('OPS_CENTER_ENVIRONMENT=live');
+putenv('OPS_CENTER_ENV_PAIR=example_app');
+$evc = Syslog::laravelChannel($dir . '/route');
+ok(($evc['handler_with']['environment'] ?? null) === 'live' && ($evc['handler_with']['envPair'] ?? null) === 'example_app', 'vl: channel passes environment and pair to the handler');
+clear_env($vlVars);
+$nvc = Syslog::laravelChannel($dir . '/route');
+ok(($nvc['handler_with']['environment'] ?? null) === null && ($nvc['handler_with']['envPair'] ?? null) === null, 'vl: channel passes no environment or pair without the variables');
+clear_env($vlVars);
+
 // The opscenter channel picks JSON when VICTORIALOGS_URL is usable.
 putenv('VICTORIALOGS_URL=http://172.20.1.1:9428');
 putenv('HEARTBEAT_PROJECT_SLUG=example_app');
@@ -467,6 +488,19 @@ if (class_exists(\Monolog\Logger::class)) {
         && $line['host'] === 'example-app-0123456789ab' && $line['artifact_hash'] === '0123456789ab', 'vl: the line carries the B-313 fields');
     ok(str_contains($line['_msg'] ?? '', 'payment webhook failed') && str_contains($line['_msg'], '"order":42'), 'vl: _msg holds the message and its context');
     ok(!str_ends_with($line['_msg'], "\n") && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/', $line['_time'] ?? '') === 1, 'vl: no trailing newline, ISO UTC time');
+
+    $posts = [];
+    $evh = new \OpsCenter\Runtime\Monolog\VictoriaLogsHandler(
+        url: 'http://127.0.0.1:9/insert/jsonline',
+        service: 'example_app_test',
+        transport: $transport,
+        environment: 'test',
+        envPair: 'example_app',
+    );
+    (new \Monolog\Logger('production', [$evh]))->error('env line');
+    $eline = json_decode($posts[0][2] ?? '', true);
+    ok(is_array($eline) && ($eline['environment'] ?? null) === 'test' && ($eline['env_pair'] ?? null) === 'example_app', 'vl: the handler line carries environment and env_pair (B-64)');
+    ok(!array_key_exists('environment', $line) && !array_key_exists('env_pair', $line), 'vl: a handler without them sends neither field');
 
     $posts = [];
     $vh->handleBatch([
@@ -521,6 +555,7 @@ PHPL;
     }
     putenv('VICTORIALOGS_URL=http://127.0.0.1:' . trim((string) @file_get_contents($e2e . '/port')));
     putenv('HEARTBEAT_PROJECT_SLUG=example_app');
+    putenv('OPS_CENTER_ENVIRONMENT=live');
     $cc = Syslog::laravelChannel();
     $h = new $cc['handler'](...$cc['handler_with']);
     (new \Monolog\Logger('production', [$h]))->warning('end to end');
@@ -529,6 +564,7 @@ PHPL;
     $got = json_decode((string) (explode("\r\n\r\n", $req, 2)[1] ?? ''), true);
     ok(str_starts_with($req, 'POST /insert/jsonline') && is_array($got) && $got['service'] === 'example_app'
         && $got['level'] === 'warning' && str_contains($got['_msg'], 'end to end'), 'vl: a record logged through the channel reaches VictoriaLogs over HTTP');
+    ok(is_array($got) && ($got['environment'] ?? null) === 'live' && !array_key_exists('env_pair', $got), 'vl: the channel record carries the environment end to end (B-64)');
     clear_env($vlVars);
 } else {
     echo "skip - monolog not installed (VictoriaLogs handler tests need composer install with require-dev)\n";
