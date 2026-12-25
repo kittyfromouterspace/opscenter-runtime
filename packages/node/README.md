@@ -18,7 +18,7 @@ The package isn't on npm. Install it from its split repository at a signed tag:
 
 ```json
 "dependencies": {
-  "opscenter-runtime": "github:kittyfromouterspace/opscenter-runtime-node#v1.4.1"
+  "opscenter-runtime": "github:kittyfromouterspace/opscenter-runtime-node#v1.5.0"
 }
 ```
 

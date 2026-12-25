@@ -1,6 +1,6 @@
 {
   "name": "opscenter-runtime",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "OpsCenter runtime contract for Node apps: sealed-secret bootstrap, health, heartbeat, metrics, syslog shipping",
   "license": "Apache-2.0",
   "type": "module",
