@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (1.5.0)
+## 1.5.0 — 2026-12-25
 
 ### PHP and Node ship logs as JSON to VictoriaLogs (B-62)
 
